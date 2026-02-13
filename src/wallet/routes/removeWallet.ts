@@ -11,7 +11,16 @@ import {
   RemoveWalletRequestSchema,
   RemoveWalletResponseSchema,
 } from '../schemas';
-import { removeWallet, validateChainName, isHardwareWallet, getHardwareWallets, saveHardwareWallets } from '../utils';
+import {
+  removeWallet,
+  validateChainName,
+  isHardwareWallet,
+  getHardwareWallets,
+  saveHardwareWallets,
+  isFireblocksWallet,
+  getFireblocksWallets,
+  saveFireblocksWallets,
+} from '../utils';
 
 export const removeWalletRoute: FastifyPluginAsync = async (fastify) => {
   await fastify.register(sensible);
@@ -61,6 +70,24 @@ export const removeWalletRoute: FastifyPluginAsync = async (fastify) => {
 
         return {
           message: `Hardware wallet ${validatedAddress} removed successfully`,
+        };
+      }
+
+      // Check if it's a Fireblocks wallet
+      if (await isFireblocksWallet(chain, validatedAddress)) {
+        logger.info(`Removing Fireblocks wallet: ${validatedAddress} from chain: ${chain}`);
+
+        const wallets = await getFireblocksWallets(chain);
+        const index = wallets.findIndex((w) => w.address.toLowerCase() === validatedAddress.toLowerCase());
+        if (index === -1) {
+          throw fastify.httpErrors.notFound(`Fireblocks wallet ${validatedAddress} not found for ${chain}`);
+        }
+
+        wallets.splice(index, 1);
+        await saveFireblocksWallets(chain, wallets);
+
+        return {
+          message: `Fireblocks wallet ${validatedAddress} removed successfully`,
         };
       }
 

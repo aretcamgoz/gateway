@@ -1,0 +1,20 @@
+# Fireblocks Configuration
+# Get your API credentials from https://console.fireblocks.io
+#
+# Setup:
+# 1. Create an API user in Fireblocks Console
+# 2. Download the API private key (PEM file)
+# 3. Place the PEM file at the path specified below
+# 4. Set your API key here
+
+# Required: Your Fireblocks API key
+apiKey: ''
+
+# Required: Path to the Fireblocks API private key PEM file
+# Relative paths are resolved from the gateway root directory
+privateKeyPath: './conf/fireblocks/fireblocks-secret.pem'
+
+# Fireblocks API base URL
+# Production: https://api.fireblocks.io (default)
+# Sandbox: https://sandbox-api.fireblocks.io
+apiBaseUrl: 'https://api.fireblocks.io'

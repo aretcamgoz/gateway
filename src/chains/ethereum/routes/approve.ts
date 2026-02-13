@@ -187,20 +187,20 @@ export async function approveEthereumToken(
           effectiveGasPrice: receipt.effectiveGasPrice,
         };
       } else {
-        // Regular wallet flow
-        let wallet: ethers.Wallet;
+        // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
+        let signer: ethers.Signer;
         try {
-          wallet = await ethereum.getWallet(address);
+          signer = await ethereum.getSignerForAddress(address);
         } catch (err) {
-          logger.error(`Failed to load wallet: ${err.message}`);
-          throw fastify.httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
+          logger.error(`Failed to load signer: ${err.message}`);
+          throw fastify.httpErrors.internalServerError(`Failed to load wallet for address: ${address}`);
         }
 
-        // Instantiate a contract and pass in wallet, which act on behalf of that signer
-        const contract = ethereum.getContract(fullToken.address, wallet);
+        // Instantiate a contract and pass in signer, which acts on behalf of that account
+        const contract = ethereum.getContract(fullToken.address, signer);
 
         // Call approve function
-        const tx = await ethereum.approveERC20(contract, wallet, spenderAddress, amountBigNumber);
+        const tx = await ethereum.approveERC20(contract, signer, spenderAddress, amountBigNumber);
 
         // Wait for the transaction to be mined with timeout (60 seconds for approvals)
         const receipt = await ethereum.handleTransactionExecution(tx);
@@ -304,8 +304,8 @@ export async function approveEthereumToken(
         }
       } else {
         // Regular wallet flow for Permit2 approve
-        const wallet = await ethereum.getWallet(address);
-        const permit2Contract = new ethers.Contract(PERMIT2_ADDRESS, permit2ApproveABI, wallet);
+        const signer = await ethereum.getSignerForAddress(address);
+        const permit2Contract = new ethers.Contract(PERMIT2_ADDRESS, permit2ApproveABI, signer);
 
         logger.info(
           `Calling Permit2.approve(${fullToken.address}, ${universalRouterAddress}, ${permit2Amount.toString()}, ${expiration})`,

@@ -46,6 +46,11 @@ export const GetWalletResponseSchema = Type.Object({
       description: 'List of hardware wallet addresses (Ledger)',
     }),
   ),
+  fireblocksWalletAddresses: Type.Optional(
+    Type.Array(WalletAddressSchema, {
+      description: 'List of Fireblocks wallet addresses',
+    }),
+  ),
 });
 
 export const RemoveWalletRequestSchema = Type.Object({
@@ -284,3 +289,46 @@ export type ShowPrivateKeyRequest = Static<typeof ShowPrivateKeyRequestSchema>;
 export type ShowPrivateKeyResponse = Static<typeof ShowPrivateKeyResponseSchema>;
 export type SendTransactionRequest = Static<typeof SendTransactionRequestSchema>;
 export type SendTransactionResponse = Static<typeof SendTransactionResponseSchema>;
+
+// Fireblocks wallet schemas
+export const AddFireblocksWalletRequestSchema = Type.Object({
+  chain: Type.String({
+    description: 'Blockchain for Fireblocks wallet (EVM chains only)',
+    enum: ['ethereum'],
+    examples: ['ethereum'],
+  }),
+  vaultAccountId: Type.Integer({
+    description: 'Fireblocks vault account ID',
+    minimum: 0,
+    maximum: 2147483647,
+    examples: [0],
+  }),
+  network: Type.Optional(
+    Type.String({
+      description: 'Network to use (defaults to mainnet)',
+      default: 'mainnet',
+      examples: ['mainnet', 'arbitrum', 'polygon', 'base'],
+    }),
+  ),
+  setDefault: Type.Optional(
+    Type.Boolean({
+      description: 'Set this wallet as the default for the chain',
+      default: false,
+    }),
+  ),
+});
+
+export const AddFireblocksWalletResponseSchema = Type.Object({
+  address: Type.String({
+    description: 'The Fireblocks wallet address',
+  }),
+  vaultAccountId: Type.Number({
+    description: 'Fireblocks vault account ID',
+  }),
+  message: Type.String({
+    description: 'Success message',
+  }),
+});
+
+export type AddFireblocksWalletRequest = Static<typeof AddFireblocksWalletRequestSchema>;
+export type AddFireblocksWalletResponse = Static<typeof AddFireblocksWalletResponseSchema>;

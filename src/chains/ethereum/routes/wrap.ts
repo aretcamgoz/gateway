@@ -116,29 +116,30 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
         nonce: nonce,
       };
     } else {
-      // Regular wallet flow
-      let wallet: ethers.Wallet;
+      // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
+      let signer: ethers.Signer;
       try {
-        wallet = await ethereum.getWallet(address);
+        signer = await ethereum.getSignerForAddress(address);
       } catch (err) {
         logger.error(`Failed to load wallet: ${err.message}`);
         throw fastify.httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
       }
 
       // Create wrapped token contract instance
-      const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, wallet);
+      const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, signer);
 
       // Prepare gas options for wrap transaction
+      const signerAddress = await signer.getAddress();
       const gasOptions = await ethereum.prepareGasOptions(undefined, WRAP_GAS_LIMIT);
       const params: any = {
         ...gasOptions,
-        nonce: await ethereum.provider.getTransactionCount(wallet.address),
+        nonce: await ethereum.provider.getTransactionCount(signerAddress),
         value: amountInWei, // Send native token with the transaction
       };
 
       // Create transaction to call deposit() function
       const depositTx = await wrappedContract.populateTransaction.deposit(params);
-      transaction = await wallet.sendTransaction(depositTx);
+      transaction = await signer.sendTransaction(depositTx);
       nonce = transaction.nonce;
 
       // Wait for transaction confirmation with timeout

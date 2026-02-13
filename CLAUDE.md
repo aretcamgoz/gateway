@@ -50,8 +50,9 @@ This file provides guidance to AI coding assistants when working with code in th
   - `/config/chains`: Get available chains and networks
   - `/config/connectors`: List available DEX connectors
 - Wallet routes: `/wallet/*`
-  - `/wallet`: List all wallets
-  - `/wallet/add`: Add new wallet
+  - `/wallet`: List all wallets (includes software, hardware, and Fireblocks wallets)
+  - `/wallet/add`: Add new software wallet (private key)
+  - `/wallet/add-fireblocks`: Add Fireblocks vault wallet (EVM chains)
   - `/wallet/setDefault`: Set default wallet per chain
 
 ## Coding Style Guidelines
@@ -79,6 +80,7 @@ This file provides guidance to AI coding assistants when working with code in th
     - `0x/router-routes/`: 0x aggregator routes
   - `services/`: Core services and utilities
     - `config-manager-v2.ts`: Configuration management
+    - `fireblocks-service.ts`: Fireblocks Web3 Provider integration (singleton)
     - `logger.ts`: Logging service
     - `wallet/`: Wallet management services
   - `schemas/`: API schemas and type definitions
@@ -126,6 +128,7 @@ This file provides guidance to AI coding assistants when working with code in th
 - Token lists: `src/templates/tokens/{chain}/{network}.json`
 - AMM/CLMM pools: `src/templates/pools/{connector}.json`
 - RPC provider configs: `src/templates/rpc/{provider}.yml`
+- Fireblocks config: `src/templates/fireblocks.yml` (apiKey, privateKeyPath, apiBaseUrl, pollingInterval)
 - All configs validated against JSON schemas in `src/templates/namespace/`
 
 ### Pool Storage Format
@@ -273,6 +276,35 @@ node scripts/test-helius-live.js
 6. Add `rpcProvider` enum to network schema
 7. Create live integration test script
 8. Document configuration and usage
+
+## Wallet Types
+
+Gateway supports three wallet types for EVM chains:
+
+### Software Wallets (default)
+- Private key encrypted on disk with gateway passphrase
+- Added via `POST /wallet/add` with `privateKey` field
+- Full local signing capability
+
+### Hardware Wallets (Ledger)
+- Address-only storage; signing via connected Ledger device
+- Added via `POST /wallet/addHardware` with `address` field
+- Requires Ledger device connected with correct app open
+
+### Fireblocks Wallets
+- Address + vault account ID stored; signing via Fireblocks API
+- Added via `POST /wallet/add-fireblocks` with `vaultAccountId` field
+- Uses `@fireblocks/fireblocks-web3-provider` EIP-1193 provider
+- No local private keys needed; transactions signed remotely
+- Configuration: `conf/fireblocks.yml` (apiKey, privateKeyPath to PEM file)
+- PEM file stored at `conf/fireblocks/fireblocks-secret.pem` (chmod 600 recommended)
+- Currently supports EVM chains only (Ethereum, Arbitrum, Base, Polygon, etc.)
+
+### Wallet Architecture
+- `Ethereum.getSignerForAddress(address)`: Returns appropriate `ethers.Signer` for any wallet type (Fireblocks or software)
+- Hardware wallets use separate code path (raw transaction building + Ledger signing)
+- `Ethereum.isFireblocksWallet(address)` / `isHardwareWallet(address)`: Detect wallet type
+- Fireblocks and hardware wallets use address-based queries for balances/allowances (no private key decryption)
 
 ## Hummingbot Gateway Endpoint Standardization
 - This repo standardized DEX and chain endpoints that are used by Hummingbot strategies. See this branch for the matching code, especially the Gateway connector classes https://github.com/hummingbot/hummingbot/tree/development

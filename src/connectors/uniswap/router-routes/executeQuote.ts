@@ -146,10 +146,10 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       // Wait for confirmation with timeout
       txReceipt = await ethereum.handleTransactionExecution(txResponse);
     } else {
-      // Regular wallet flow
+      // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
       let wallet;
       try {
-        wallet = await ethereum.getWallet(walletAddress);
+        wallet = await ethereum.getSignerForAddress(walletAddress);
       } catch (err) {
         logger.error(`Failed to load wallet: ${err.message}`);
         throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);

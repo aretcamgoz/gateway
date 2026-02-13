@@ -1,5 +1,5 @@
 import { Provider, TransactionResponse } from '@ethersproject/abstract-provider';
-import { BigNumber, Contract, ContractTransaction, providers, utils, Wallet, ethers } from 'ethers';
+import { BigNumber, Contract, ContractTransaction, providers, Signer, utils, Wallet, ethers } from 'ethers';
 import { getAddress } from 'ethers/lib/utils';
 import fse from 'fs-extra';
 
@@ -8,9 +8,15 @@ import { createRateLimitAwareEthereumProvider } from '../../rpc/rpc-connection-i
 import { TokenValue, tokenValueToString } from '../../services/base';
 import { ConfigManagerCertPassphrase } from '../../services/config-manager-cert-passphrase';
 import { ConfigManagerV2 } from '../../services/config-manager-v2';
+import { FireblocksService } from '../../services/fireblocks-service';
 import { logger, redactUrl } from '../../services/logger';
 import { TokenService } from '../../services/token-service';
-import { walletPath, isHardwareWallet as checkIsHardwareWallet } from '../../wallet/utils';
+import {
+  walletPath,
+  isHardwareWallet as checkIsHardwareWallet,
+  isFireblocksWallet as checkIsFireblocksWallet,
+  getFireblocksWalletByAddress,
+} from '../../wallet/utils';
 
 import { getEthereumNetworkConfig, getEthereumChainConfig } from './ethereum.config';
 import { EtherscanService } from './etherscan-service';
@@ -147,12 +153,8 @@ export class Ethereum {
     }
 
     // Check if the network supports EIP-1559
-    const supportsEIP1559 =
-      this.network === 'mainnet' ||
-      this.network === 'polygon' ||
-      this.network === 'arbitrum' ||
-      this.network === 'optimism' ||
-      this.network === 'base';
+    const eip1559Networks = ['mainnet', 'polygon', 'arbitrum', 'optimism', 'base', 'sepolia'];
+    const supportsEIP1559 = eip1559Networks.includes(this.network);
 
     if (supportsEIP1559) {
       try {
@@ -181,23 +183,34 @@ export class Ethereum {
 
         // Fallback to RPC provider if Etherscan not available or failed
         if (networkBaseFeeGwei === undefined || networkPriorityFeeGwei === undefined) {
-          try {
-            const feeData = await this.provider.getFeeData();
-            if (feeData.maxPriorityFeePerGas) {
-              const block = await this.provider.getBlock('latest');
-              const baseFee = block.baseFeePerGas || BigNumber.from('0');
+          // Try RPC with retry for transient failures
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const feeData = await this.provider.getFeeData();
+              if (feeData.maxPriorityFeePerGas) {
+                const block = await this.provider.getBlock('latest');
+                const baseFee = block.baseFeePerGas || BigNumber.from('0');
 
-              // Round to 4 decimal places to avoid floating-point precision issues
-              networkBaseFeeGwei = Math.round(parseFloat(utils.formatUnits(baseFee, 'gwei')) * 10000) / 10000;
-              networkPriorityFeeGwei =
-                Math.round(parseFloat(utils.formatUnits(feeData.maxPriorityFeePerGas, 'gwei')) * 10000) / 10000;
+                // Round to 4 decimal places to avoid floating-point precision issues
+                networkBaseFeeGwei = Math.round(parseFloat(utils.formatUnits(baseFee, 'gwei')) * 10000) / 10000;
+                networkPriorityFeeGwei =
+                  Math.round(parseFloat(utils.formatUnits(feeData.maxPriorityFeePerGas, 'gwei')) * 10000) / 10000;
 
-              logger.info(
-                `Network RPC EIP-1559 fees: baseFee=${networkBaseFeeGwei.toFixed(4)} GWEI, priority=${networkPriorityFeeGwei.toFixed(4)} GWEI`,
-              );
+                logger.info(
+                  `Network RPC EIP-1559 fees: baseFee=${networkBaseFeeGwei.toFixed(4)} GWEI, priority=${networkPriorityFeeGwei.toFixed(4)} GWEI`,
+                );
+              }
+              break;
+            } catch (networkError: any) {
+              if (attempt === 0) {
+                logger.warn(`EIP-1559 fee fetch attempt 1 failed, retrying: ${networkError.message}`);
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+              } else {
+                logger.warn(
+                  `Failed to fetch network EIP-1559 data for ${this.network} (RPC: ${redactUrl(this.rpcUrl)}): ${networkError.message}`,
+                );
+              }
             }
-          } catch (networkError: any) {
-            logger.warn(`Failed to fetch network EIP-1559 data: ${networkError.message}`);
           }
         }
 
@@ -273,8 +286,24 @@ export class Ethereum {
         gasPriceGwei = this.gasPrice;
         logger.info(`Using configured gas price: ${gasPriceGwei} GWEI`);
       } else {
-        // Fetch from network
-        const networkGasPrice: BigNumber = await this.provider.getGasPrice();
+        // Fetch from network with retry
+        let networkGasPrice: BigNumber | null = null;
+        let lastError: Error | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            networkGasPrice = await this.provider.getGasPrice();
+            break;
+          } catch (err: any) {
+            lastError = err;
+            if (attempt === 0) {
+              logger.warn(`Gas price fetch attempt 1 failed for ${this.network}, retrying: ${err.message}`);
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+          }
+        }
+        if (!networkGasPrice) {
+          throw lastError || new Error('Failed to fetch gas price from network');
+        }
         gasPriceGwei = Math.round(parseFloat(utils.formatUnits(networkGasPrice, 'gwei')) * 10000) / 10000;
         logger.info(`Using network gas price: ${gasPriceGwei.toFixed(4)} GWEI`);
       }
@@ -290,8 +319,10 @@ export class Ethereum {
 
       return gasPriceGwei;
     } catch (error: any) {
-      logger.error(`Failed to estimate gas price: ${error.message}`);
-      throw error; // Throw error instead of returning fallback
+      logger.error(
+        `Failed to estimate gas price for ${this.network} (RPC: ${redactUrl(this.rpcUrl)}): ${error.message}`,
+      );
+      throw error;
     }
   }
 
@@ -309,12 +340,8 @@ export class Ethereum {
     gasOptions.gasLimit = gasLimit ?? DEFAULT_GAS_LIMIT;
 
     // Check if the network supports EIP-1559
-    const supportsEIP1559 =
-      this.network === 'mainnet' ||
-      this.network === 'polygon' ||
-      this.network === 'arbitrum' ||
-      this.network === 'optimism' ||
-      this.network === 'base';
+    const eip1559Networks = ['mainnet', 'polygon', 'arbitrum', 'optimism', 'base', 'sepolia'];
+    const supportsEIP1559 = eip1559Networks.includes(this.network);
 
     if (supportsEIP1559) {
       // Use cached EIP-1559 values from estimateGasPrice if available, not stale, and gasPrice not explicitly provided
@@ -379,7 +406,7 @@ export class Ethereum {
   /**
    * Get a contract instance for a token using standard ERC20 interface
    */
-  public getContract(tokenAddress: string, signerOrProvider?: Wallet | Provider): Contract {
+  public getContract(tokenAddress: string, signerOrProvider?: Signer | Provider): Contract {
     // Standard ERC20 interface ABI - the minimum needed for our operations
     const erc20Interface = [
       'function name() view returns (string)',
@@ -613,6 +640,36 @@ export class Ethereum {
   }
 
   /**
+   * Check if an address is a Fireblocks wallet
+   */
+  public async isFireblocksWallet(address: string): Promise<boolean> {
+    try {
+      return await checkIsFireblocksWallet('ethereum', address);
+    } catch (error) {
+      logger.error(`Error checking Fireblocks wallet status: ${error.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Get the appropriate signer for an address.
+   * Returns a Fireblocks signer if the address is a Fireblocks wallet,
+   * otherwise returns the standard encrypted wallet.
+   * Both implement ethers.Signer, so callers can use them interchangeably.
+   */
+  public async getSignerForAddress(address: string): Promise<Signer> {
+    if (await this.isFireblocksWallet(address)) {
+      const fbWallet = await getFireblocksWalletByAddress('ethereum', address);
+      if (!fbWallet) {
+        throw new Error(`Fireblocks wallet metadata not found for address: ${address}`);
+      }
+      logger.info(`Using Fireblocks signer for address: ${address} (vault: ${fbWallet.vaultAccountId})`);
+      return FireblocksService.getInstance().getSigner(fbWallet.vaultAccountId, this.chainId, this.rpcUrl);
+    }
+    return this.getWallet(address);
+  }
+
+  /**
    * Encrypt a private key
    */
   public encrypt(privateKey: string, password: string): Promise<string> {
@@ -707,11 +764,12 @@ export class Ethereum {
    */
   public async getERC20Allowance(
     contract: Contract,
-    wallet: Wallet,
+    signer: Signer,
     spender: string,
     decimals: number,
   ): Promise<TokenValue> {
-    const allowance = await contract.allowance(wallet.address, spender);
+    const signerAddress = await signer.getAddress();
+    const allowance = await contract.allowance(signerAddress, spender);
     return { value: allowance, decimals: decimals };
   }
 
@@ -747,17 +805,18 @@ export class Ethereum {
    */
   public async approveERC20(
     contract: Contract,
-    wallet: Wallet,
+    signer: Signer,
     spender: string,
     amount: BigNumber,
   ): Promise<providers.TransactionResponse> {
     logger.info(`Approving ${amount.toString()} tokens for spender ${spender}`);
 
     // Prepare gas options for approval transaction
+    const signerAddress = await signer.getAddress();
     const gasOptions = await this.prepareGasOptions();
     const params: any = {
       ...gasOptions,
-      nonce: await this.provider.getTransactionCount(wallet.address),
+      nonce: await this.provider.getTransactionCount(signerAddress),
     };
 
     // Don't add gasPrice when using EIP-1559 parameters
@@ -1053,26 +1112,28 @@ export class Ethereum {
     // Treat empty array as if no tokens were specified
     const effectiveTokens = tokens && tokens.length === 0 ? undefined : tokens;
 
-    // Check if this is a hardware wallet
+    // Check if this is a hardware or Fireblocks wallet (both use address-based balance queries)
     const isHardware = await this.isHardwareWallet(address);
+    const isFireblocks = await this.isFireblocksWallet(address);
+    const useAddressQuery = isHardware || isFireblocks;
     let wallet: Wallet | null = null;
 
-    if (!isHardware) {
+    if (!useAddressQuery) {
       wallet = await this.getWallet(address);
     }
 
     // Always get native token balance
-    const nativeBalance = isHardware
+    const nativeBalance = useAddressQuery
       ? await this.getNativeBalanceByAddress(address)
       : await this.getNativeBalance(wallet!);
     balances[this.nativeTokenSymbol] = parseFloat(tokenValueToString(nativeBalance));
 
     if (!effectiveTokens) {
       // No tokens specified, check all tokens in token list
-      await this.getAllTokenBalances(address, wallet, isHardware, balances);
+      await this.getAllTokenBalances(address, wallet, useAddressQuery, balances);
     } else {
       // Get specific token balances
-      await this.getSpecificTokenBalances(effectiveTokens, address, wallet, isHardware, balances);
+      await this.getSpecificTokenBalances(effectiveTokens, address, wallet, useAddressQuery, balances);
     }
 
     return balances;

@@ -19,6 +19,7 @@ Gateway can be accessed through:
 
 ### Key Features
 - **Standardized REST API**: Consistent endpoints for interacting with blockchains (Ethereum, Solana) and DEXs (Uniswap, Jupiter, Raydium, Meteora, PancakeSwap, 0x)
+- **Multi-Wallet Support**: Software wallets, hardware wallets (Ledger), and Fireblocks institutional custody
 - **Three Trading Types**: Router (DEX aggregators), AMM (V2-style pools), and CLMM (V3-style concentrated liquidity)
 - **Modular Architecture**: Clear separation of concerns with distinct modules for chains, connectors, configuration, and wallet management
 - **TypeScript-based**: Leverages the TypeScript ecosystem and popular libraries like Fastify, Ethers.js, and Solana/web3.js
@@ -71,6 +72,15 @@ Gateway includes optimized RPC provider abstractions for improved performance an
 - **Benefits**: Real-time transaction monitoring, optimized transaction sending, connection warming
 
 Both RPC providers maintain full backward compatibility - networks default to standard RPC endpoints when provider-specific configurations are not available.
+
+### Fireblocks Institutional Custody
+
+Gateway supports Fireblocks as a wallet type for EVM chains, enabling institutional-grade custody without local private keys.
+
+- **Supported Chains**: All EVM networks (Ethereum, Arbitrum, Base, Polygon, BSC, etc.)
+- **Package**: `@fireblocks/fireblocks-web3-provider` (EIP-1193 compatible)
+- **Configuration**: API key and PEM private key file path in `conf/fireblocks.yml`
+- **How it works**: Transactions are signed remotely via the Fireblocks API; no private keys stored locally
 
 ### Supported DEX Protocols
 
@@ -137,10 +147,11 @@ Gateway uses [Swagger](https://swagger.io/) for API documentation. When running 
 - `POST /positionsOwned` - List owned positions
 
 #### Wallet Routes (`/wallet/*`)
-- `GET /wallet` - List all wallets
-- `POST /wallet/add` - Add new wallet
-- `POST /wallet/addHardware` - Add hardware wallet
-- `DELETE /wallet/remove` - Remove wallet
+- `GET /wallet` - List all wallets (software, hardware, and Fireblocks)
+- `POST /wallet/add` - Add new software wallet (private key)
+- `POST /wallet/addHardware` - Add hardware wallet (Ledger)
+- `POST /wallet/add-fireblocks` - Add Fireblocks vault wallet (EVM chains)
+- `DELETE /wallet/remove` - Remove wallet (any type)
 - `POST /wallet/setDefault` - Set default wallet per chain
 
 #### Pool Management Routes (`/pools/*`)
@@ -374,8 +385,9 @@ docker compose up -d --build
 - `POST /config/update` - Update configuration
 
 ### Wallet Management
-- `GET /wallet` - List all wallets
-- `POST /wallet/add` - Add new wallet
+- `GET /wallet` - List all wallets (software, hardware, Fireblocks)
+- `POST /wallet/add` - Add new software wallet
+- `POST /wallet/add-fireblocks` - Add Fireblocks vault wallet
 - `DELETE /wallet/remove` - Remove wallet
 - `POST /wallet/sign` - Sign message
 
@@ -470,6 +482,38 @@ The migration script will:
 
 After migration, review the updated template files to ensure all pools were successfully migrated before committing changes.
 
+### Fireblocks Configuration
+
+To use Fireblocks wallets, configure `conf/fireblocks.yml`:
+
+```yaml
+# Fireblocks API key from your workspace
+apiKey: 'your-fireblocks-api-key'
+
+# Path to the Fireblocks API private key PEM file
+privateKeyPath: './conf/fireblocks/fireblocks-secret.pem'
+
+# Fireblocks API base URL (use https://sandbox-api.fireblocks.io for testing)
+apiBaseUrl: 'https://api.fireblocks.io'
+
+# Polling interval for transaction status (ms)
+pollingInterval: 1000
+```
+
+Place your Fireblocks API secret PEM file at the configured path and set restrictive permissions:
+```bash
+mkdir -p conf/fireblocks
+cp /path/to/your/fireblocks-secret.pem conf/fireblocks/fireblocks-secret.pem
+chmod 600 conf/fireblocks/fireblocks-secret.pem
+```
+
+Then add a Fireblocks wallet:
+```bash
+curl -X POST http://localhost:15888/wallet/add-fireblocks \
+  -H "Content-Type: application/json" \
+  -d '{"chain": "ethereum", "vaultAccountId": 0, "network": "mainnet"}'
+```
+
 ### API Keys Configuration
 
 All external service API keys are centralized in `conf/apiKeys.yml`:
@@ -529,7 +573,8 @@ Gateway follows a modular architecture with clear separation of concerns:
 │   │   ├── router-routes/   # DEX aggregator operations
 │   │   ├── amm-routes/      # AMM pool operations
 │   │   └── clmm-routes/     # Concentrated liquidity operations
-├── services/             # Core services (config, logging, tokens)
+├── services/             # Core services (config, logging, tokens, fireblocks)
+│   └── fireblocks-service.ts  # Fireblocks Web3 Provider integration
 ├── schemas/              # API request/response schemas (TypeBox)
 │   ├── router-schema.ts  # Router operation schemas
 │   ├── amm-schema.ts     # AMM operation schemas
@@ -1027,6 +1072,20 @@ pnpm rebuild-bigint
 ```
 
 Note that this requires having the necessary C++ build tools installed on your system.
+
+### Fireblocks Wallet Issues
+
+#### Configuration Errors
+If you see `Fireblocks is not configured`:
+1. Ensure `conf/fireblocks.yml` has a valid `apiKey`
+2. Ensure the PEM file exists at the configured `privateKeyPath` (default: `conf/fireblocks/fireblocks-secret.pem`)
+3. Set file permissions: `chmod 600 conf/fireblocks/fireblocks-secret.pem`
+
+#### Address Resolution Errors
+If `POST /wallet/add-fireblocks` fails to resolve an address:
+1. Verify the vault account ID exists in your Fireblocks workspace
+2. Ensure the vault account has an EVM wallet asset configured
+3. Check that the network's chain ID matches your Fireblocks workspace configuration
 
 ### Hardware Wallet (Ledger) Issues
 

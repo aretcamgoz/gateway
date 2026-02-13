@@ -92,6 +92,11 @@ configurations:
     configurationPath: connectors/pancakeswap-sol.yml
     schemaPath: pancakeswap-sol-schema.json
 
+  # Fireblocks
+  $namespace fireblocks:
+    configurationPath: fireblocks.yml
+    schemaPath: fireblocks-schema.json
+
   # API Keys (centralized)
   $namespace apiKeys:
     configurationPath: apiKeys.yml

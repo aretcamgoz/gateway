@@ -1,6 +1,7 @@
 import sensible from '@fastify/sensible';
 import { FastifyPluginAsync } from 'fastify';
 
+import { addFireblocksWalletRoute } from './routes/addFireblocksWallet';
 import { addHardwareWalletRoute } from './routes/addHardwareWallet';
 import { addWalletRoute } from './routes/addWallet';
 import { createWalletRoute } from './routes/createWallet';
@@ -19,6 +20,7 @@ export const walletRoutes: FastifyPluginAsync = async (fastify) => {
   await fastify.register(addWalletRoute);
   await fastify.register(createWalletRoute);
   await fastify.register(addHardwareWalletRoute);
+  await fastify.register(addFireblocksWalletRoute);
   await fastify.register(removeWalletRoute);
   await fastify.register(setDefaultRoute);
   await fastify.register(showPrivateKeyRoute);

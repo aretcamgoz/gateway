@@ -597,9 +597,8 @@ export class Solana {
 
     // Try Meteora
     try {
-      const { getPositionsOwned: getMeteoraPositions } = await import(
-        '../../connectors/meteora/clmm-routes/positionsOwned'
-      );
+      const { getPositionsOwned: getMeteoraPositions } =
+        await import('../../connectors/meteora/clmm-routes/positionsOwned');
       // Create a minimal fastify-like object for validation
       const mockFastify = { httpErrors: { badRequest: (msg: string) => new Error(msg) } };
       const meteoraPositions = await getMeteoraPositions(mockFastify as any, this.network, walletAddress);
@@ -623,9 +622,8 @@ export class Solana {
 
     // Try Raydium CLMM
     try {
-      const { getPositionsOwned: getRaydiumPositions } = await import(
-        '../../connectors/raydium/clmm-routes/positionsOwned'
-      );
+      const { getPositionsOwned: getRaydiumPositions } =
+        await import('../../connectors/raydium/clmm-routes/positionsOwned');
       const mockFastify = { httpErrors: { badRequest: (msg: string) => new Error(msg) } };
       const raydiumPositions = await getRaydiumPositions(mockFastify as any, this.network, walletAddress);
 
@@ -648,9 +646,8 @@ export class Solana {
 
     // Try PancakeSwap
     try {
-      const { getPositionsOwned: getPancakeswapPositions } = await import(
-        '../../connectors/pancakeswap-sol/clmm-routes/positionsOwned'
-      );
+      const { getPositionsOwned: getPancakeswapPositions } =
+        await import('../../connectors/pancakeswap-sol/clmm-routes/positionsOwned');
       const mockFastify = { httpErrors: { badRequest: (msg: string) => new Error(msg) } };
       const pancakeswapPositions = await getPancakeswapPositions(mockFastify as any, this.network, walletAddress);
 

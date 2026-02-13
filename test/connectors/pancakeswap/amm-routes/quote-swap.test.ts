@@ -68,9 +68,8 @@ describe('GET /quote-swap', () => {
   it('should return a quote for AMM swap SELL side', async () => {
     const { Token, Pair, TokenAmount } = require('@pancakeswap/sdk');
     const { Pancakeswap } = await import('../../../../src/connectors/pancakeswap/pancakeswap');
-    const { getPancakeswapPoolInfo, formatTokenAmount } = await import(
-      '../../../../src/connectors/pancakeswap/pancakeswap.utils'
-    );
+    const { getPancakeswapPoolInfo, formatTokenAmount } =
+      await import('../../../../src/connectors/pancakeswap/pancakeswap.utils');
     const ethers = require('ethers');
 
     // Create a proper mock provider that ethers.Contract will accept
@@ -216,9 +215,8 @@ describe('GET /quote-swap', () => {
   it('should return a quote for AMM swap BUY side', async () => {
     const { Token, Pair, CurrencyAmount } = require('@pancakeswap/sdk');
     const { Pancakeswap } = await import('../../../../src/connectors/pancakeswap/pancakeswap');
-    const { getPancakeswapPoolInfo, formatTokenAmount } = await import(
-      '../../../../src/connectors/pancakeswap/pancakeswap.utils'
-    );
+    const { getPancakeswapPoolInfo, formatTokenAmount } =
+      await import('../../../../src/connectors/pancakeswap/pancakeswap.utils');
     const ethers = require('ethers');
 
     // Create a proper mock provider that ethers.Contract will accept

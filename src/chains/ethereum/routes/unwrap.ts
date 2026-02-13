@@ -124,20 +124,21 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
         nonce: nonce,
       };
     } else {
-      // Regular wallet flow
-      let wallet: ethers.Wallet;
+      // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
+      let signer: ethers.Signer;
       try {
-        wallet = await ethereum.getWallet(address);
+        signer = await ethereum.getSignerForAddress(address);
       } catch (err) {
         logger.error(`Failed to load wallet: ${err.message}`);
         throw fastify.httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
       }
 
       // Create wrapped token contract instance
-      const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, wallet);
+      const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, signer);
 
       // Check balance before unwrapping
-      const balance = await wrappedContract.balanceOf(wallet.address);
+      const signerAddress = await signer.getAddress();
+      const balance = await wrappedContract.balanceOf(signerAddress);
       if (balance.lt(amountInWei)) {
         throw fastify.httpErrors.badRequest(
           `Insufficient ${wrappedInfo.symbol} balance. Available: ${utils.formatEther(balance)}, Required: ${amount}`,
@@ -148,12 +149,12 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
       const gasOptions = await ethereum.prepareGasOptions(undefined, UNWRAP_GAS_LIMIT);
       const params: any = {
         ...gasOptions,
-        nonce: await ethereum.provider.getTransactionCount(wallet.address),
+        nonce: await ethereum.provider.getTransactionCount(signerAddress),
       };
 
       // Create transaction to call withdraw() function
       const withdrawTx = await wrappedContract.populateTransaction.withdraw(amountInWei, params);
-      transaction = await wallet.sendTransaction(withdrawTx);
+      transaction = await signer.sendTransaction(withdrawTx);
       nonce = transaction.nonce;
 
       // Wait for transaction confirmation with timeout
