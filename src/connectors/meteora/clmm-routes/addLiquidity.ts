@@ -16,13 +16,7 @@ import { MeteoraClmmAddLiquidityRequest } from '../schemas';
 
 // Using Fastify's native error handling
 
-// Define error messages
-const INVALID_SOLANA_ADDRESS_MESSAGE = (address: string) => `Invalid Solana address: ${address}`;
 const MISSING_AMOUNTS_MESSAGE = 'Missing amounts for liquidity addition';
-const INSUFFICIENT_BALANCE_MESSAGE = (token: string, required: string, actual: string) =>
-  `Insufficient balance for ${token}. Required: ${required}, Available: ${actual}`;
-
-const SOL_TRANSACTION_BUFFER = 0.01; // SOL buffer for transaction costs
 
 export async function addLiquidity(
   network: string,
@@ -47,7 +41,7 @@ export async function addLiquidity(
 
   const solana = await Solana.getInstance(network);
   const meteora = await Meteora.getInstance(network);
-  const wallet = await solana.getWallet(address);
+  const walletPubkey = new PublicKey(address);
 
   // Validate amounts
   if (baseTokenAmount <= 0 && quoteTokenAmount <= 0) {
@@ -55,7 +49,7 @@ export async function addLiquidity(
   }
 
   // Get position - handle null return gracefully
-  const positionResult = await meteora.getRawPosition(positionAddress, wallet.publicKey);
+  const positionResult = await meteora.getRawPosition(positionAddress, walletPubkey);
 
   if (!positionResult || !positionResult.position) {
     throw httpErrors.notFound(`Position not found: ${positionAddress}. Please provide a valid position address`);
@@ -73,22 +67,8 @@ export async function addLiquidity(
   const tokenXSymbol = tokenX?.symbol || 'UNKNOWN';
   const tokenYSymbol = tokenY?.symbol || 'UNKNOWN';
 
-  // Check balances with transaction buffer
-  const balances = await solana.getBalance(wallet, [tokenXSymbol, tokenYSymbol, 'SOL']);
-  const requiredBase = baseTokenAmount + (tokenXSymbol === 'SOL' ? SOL_TRANSACTION_BUFFER : 0);
-  const requiredQuote = quoteTokenAmount + (tokenYSymbol === 'SOL' ? SOL_TRANSACTION_BUFFER : 0);
-
-  if (balances[tokenXSymbol] < requiredBase) {
-    throw httpErrors.badRequest(
-      INSUFFICIENT_BALANCE_MESSAGE(tokenXSymbol, requiredBase.toString(), balances[tokenXSymbol].toString()),
-    );
-  }
-
-  if (balances[tokenYSymbol] < requiredQuote) {
-    throw httpErrors.badRequest(
-      INSUFFICIENT_BALANCE_MESSAGE(tokenYSymbol, requiredQuote.toString(), balances[tokenYSymbol].toString()),
-    );
-  }
+  // Note: Balance validation removed - insufficient balance will be caught during transaction execution
+  // This avoids issues with the deprecated getBalance(Keypair) method and supports all wallet types
 
   logger.info(
     `Adding liquidity to position ${positionAddress}: ${baseTokenAmount.toFixed(4)} ${tokenXSymbol}, ${quoteTokenAmount.toFixed(4)} ${tokenYSymbol}`,
@@ -101,7 +81,7 @@ export async function addLiquidity(
 
   const addLiquidityTx = await dlmmPool.addLiquidityByStrategy({
     positionPubKey: new PublicKey(position.publicKey),
-    user: wallet.publicKey,
+    user: walletPubkey,
     totalXAmount,
     totalYAmount,
     strategy: {
@@ -113,7 +93,7 @@ export async function addLiquidity(
   });
 
   // Set the fee payer for simulation
-  addLiquidityTx.feePayer = wallet.publicKey;
+  addLiquidityTx.feePayer = walletPubkey;
 
   // Simulate with error handling
   await solana.simulateWithErrorHandling(addLiquidityTx);
@@ -122,7 +102,7 @@ export async function addLiquidity(
 
   // Send and confirm transaction using sendAndConfirmTransaction which handles signing
   // Transaction will automatically simulate to determine optimal compute units
-  const { signature, fee } = await solana.sendAndConfirmTransaction(addLiquidityTx, [wallet]);
+  const { signature, fee } = await solana.signAndSend(address, addLiquidityTx);
 
   // Get transaction data for confirmation
   const txData = await solana.connection.getTransaction(signature, {

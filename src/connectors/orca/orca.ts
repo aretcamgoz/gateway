@@ -8,7 +8,7 @@ import {
   WhirlpoolClient,
 } from '@orca-so/whirlpools-sdk';
 import { address, createSolanaRpc, mainnet, devnet } from '@solana/kit';
-import { PublicKey } from '@solana/web3.js';
+import { PublicKey, Transaction, VersionedTransaction } from '@solana/web3.js';
 
 import { Solana } from '../../chains/solana/solana';
 import { PositionInfo } from '../../schemas/clmm-schema';
@@ -67,9 +67,16 @@ export class Orca {
 
   async getWhirlpoolContextForWallet(walletAddress: string): Promise<WhirlpoolContext> {
     if (!this.whirlpoolContextMap[walletAddress]) {
-      const walletKeypair = await this.solana.getWallet(walletAddress);
-      const wallet = new Wallet(walletKeypair);
-      const provider = new AnchorProvider(this.solana.connection, wallet, {
+      const walletPubkey = new PublicKey(walletAddress);
+      // Create a read-only wallet adapter that provides the publicKey for building
+      // transaction instructions. Actual signing is handled by solana.signAndSend().
+      const readOnlyWallet: Wallet = {
+        publicKey: walletPubkey,
+        signTransaction: async <T extends Transaction | VersionedTransaction>(tx: T): Promise<T> => tx,
+        signAllTransactions: async <T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]> => txs,
+        payer: { publicKey: walletPubkey } as any,
+      };
+      const provider = new AnchorProvider(this.solana.connection, readOnlyWallet, {
         commitment: 'processed',
       });
       this.whirlpoolContextMap[walletAddress] = WhirlpoolContext.withProvider(provider);

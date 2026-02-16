@@ -293,9 +293,9 @@ export type SendTransactionResponse = Static<typeof SendTransactionResponseSchem
 // Fireblocks wallet schemas
 export const AddFireblocksWalletRequestSchema = Type.Object({
   chain: Type.String({
-    description: 'Blockchain for Fireblocks wallet (EVM chains only)',
-    enum: ['ethereum'],
-    examples: ['ethereum'],
+    description: 'Blockchain for Fireblocks wallet',
+    enum: ['ethereum', 'solana'],
+    examples: ['ethereum', 'solana'],
   }),
   vaultAccountId: Type.Integer({
     description: 'Fireblocks vault account ID',
@@ -305,9 +305,9 @@ export const AddFireblocksWalletRequestSchema = Type.Object({
   }),
   network: Type.Optional(
     Type.String({
-      description: 'Network to use (defaults to mainnet)',
+      description: 'Network to use (defaults to mainnet for Ethereum, mainnet-beta for Solana)',
       default: 'mainnet',
-      examples: ['mainnet', 'arbitrum', 'polygon', 'base'],
+      examples: ['mainnet', 'mainnet-beta', 'arbitrum', 'polygon', 'base', 'devnet'],
     }),
   ),
   setDefault: Type.Optional(

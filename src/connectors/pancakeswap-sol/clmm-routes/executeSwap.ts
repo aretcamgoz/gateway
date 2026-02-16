@@ -1,5 +1,5 @@
 import { Static } from '@sinclair/typebox';
-import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import BN from 'bn.js';
 import { FastifyPluginAsync } from 'fastify';
 
@@ -114,9 +114,7 @@ export async function executeSwap(
   // The slippage protection is handled by otherAmountThreshold
   const sqrtPriceLimitX64 = new BN(0);
 
-  // Get wallet keypair
-  const wallet = await solana.getWallet(walletAddress);
-  const walletPubkey = wallet.publicKey;
+  const walletPubkey = new PublicKey(walletAddress);
 
   // Get priority fee
   const priorityFeeInLamports = await solana.estimateGasPrice();
@@ -137,14 +135,16 @@ export async function executeSwap(
     priorityFeePerCU,
   );
 
-  // Sign transaction
-  transaction.sign([wallet]);
+  // Sign and send
+  const { signature, fee: _txFee } = await solana.signAndSend(walletAddress, transaction);
 
-  // Simulate transaction
-  await solana.simulateWithErrorHandling(transaction);
+  // Get transaction data for confirmation
+  const txData = await solana.connection.getTransaction(signature, {
+    commitment: 'confirmed',
+    maxSupportedTransactionVersion: 0,
+  });
 
-  // Send and confirm transaction
-  const { confirmed, signature, txData } = await solana.sendAndConfirmRawTransaction(transaction);
+  const confirmed = txData !== null;
 
   if (confirmed && txData) {
     const totalFee = txData.meta.fee;

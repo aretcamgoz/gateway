@@ -356,7 +356,7 @@ export async function getRawSwapQuote(
   }
 
   logger.info(
-    `Raw quote result: amountIn=${result.amountIn.toString()}, amountOut=${result.amountOut.toString()}, inputMint=${result.inputMint}, outputMint=${result.outputMint}`,
+    `Raw quote result: amountIn=${result.amountIn.toString()}, amountOut=${result.amountOut.toString()}, mintIn=${result.mintIn?.address || result.inputMint}, mintOut=${result.mintOut?.address || result.outputMint}`,
   );
 
   // Add price calculation

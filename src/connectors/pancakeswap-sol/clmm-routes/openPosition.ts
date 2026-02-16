@@ -61,7 +61,6 @@ export async function openPosition(
     `Tokens: ${baseToken.symbol}/${quoteToken.symbol} (${baseToken.decimals}/${quoteToken.decimals} decimals)`,
   );
 
-  const wallet = await solana.getWallet(walletAddress);
   const walletPubkey = new PublicKey(walletAddress);
   const poolPubkey = new PublicKey(poolAddress);
 
@@ -136,12 +135,17 @@ export async function openPosition(
     priorityFeePerCU,
   );
 
-  // Sign with both wallet and NFT mint keypair
-  transaction.sign([wallet, positionNftMint]);
+  // Sign and send (positionNftMint is a non-wallet signer that must sign the transaction)
+  transaction.sign([positionNftMint]);
+  const { signature, fee: _txFee } = await solana.signAndSend(walletAddress, transaction);
 
-  await solana.simulateWithErrorHandling(transaction);
+  // Get transaction data for confirmation
+  const txData = await solana.connection.getTransaction(signature, {
+    commitment: 'confirmed',
+    maxSupportedTransactionVersion: 0,
+  });
 
-  const { confirmed, signature, txData } = await solana.sendAndConfirmRawTransaction(transaction);
+  const confirmed = txData !== null;
 
   if (confirmed && txData) {
     const totalFee = txData.meta.fee;

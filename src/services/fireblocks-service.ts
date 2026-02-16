@@ -14,20 +14,94 @@ export interface FireblocksConfig {
   pollingInterval: number;
 }
 
+// Module-level PEM key cache shared across EVM and Solana services
+let cachedPemKey: string | null = null;
+
+/**
+ * Load Fireblocks configuration from ConfigManagerV2.
+ * Shared between EVM (FireblocksService) and Solana (SolanaFireblocks).
+ */
+export function loadFireblocksConfig(): FireblocksConfig {
+  const configManager = ConfigManagerV2.getInstance();
+  return {
+    apiKey: configManager.get('fireblocks.apiKey') || '',
+    privateKeyPath: configManager.get('fireblocks.privateKeyPath') || './conf/fireblocks/fireblocks-secret.pem',
+    apiBaseUrl: configManager.get('fireblocks.apiBaseUrl') || 'https://api.fireblocks.io',
+    pollingInterval: configManager.get('fireblocks.pollingInterval') || 1000,
+  };
+}
+
+/**
+ * Check if Fireblocks is properly configured with API key and PEM file.
+ */
+export function isFireblocksConfigured(config?: FireblocksConfig): boolean {
+  const cfg = config || loadFireblocksConfig();
+  if (!cfg.apiKey || cfg.apiKey.trim() === '') {
+    return false;
+  }
+  try {
+    return fse.pathExistsSync(cfg.privateKeyPath);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Load and cache the PEM private key from disk.
+ * Includes file permission check for security.
+ */
+export async function loadFireblocksPemKey(config: FireblocksConfig): Promise<string> {
+  if (cachedPemKey) {
+    return cachedPemKey;
+  }
+
+  if (!(await fse.pathExists(config.privateKeyPath))) {
+    throw new Error(`Fireblocks private key file not found: ${config.privateKeyPath}`);
+  }
+
+  const stat = await fse.stat(config.privateKeyPath);
+  const mode = stat.mode & 0o777;
+  if ((mode & 0o077) !== 0) {
+    logger.warn(
+      `Fireblocks PEM file ${config.privateKeyPath} has overly permissive permissions (${mode.toString(8)}). ` +
+        `Recommended: chmod 600`,
+    );
+  }
+
+  cachedPemKey = await fse.readFile(config.privateKeyPath, 'utf8');
+  logger.info('Fireblocks API private key loaded successfully');
+  return cachedPemKey;
+}
+
+/**
+ * Validate a Fireblocks vault account ID.
+ */
+export function validateVaultAccountId(vaultAccountId: number): void {
+  if (!Number.isInteger(vaultAccountId) || vaultAccountId < 0 || vaultAccountId > MAX_VAULT_ACCOUNT_ID) {
+    throw new Error(`Invalid vault account ID: must be an integer between 0 and ${MAX_VAULT_ACCOUNT_ID}`);
+  }
+}
+
+/**
+ * Reset the PEM key cache (useful for testing or config reload).
+ */
+export function resetPemKeyCache(): void {
+  cachedPemKey = null;
+}
+
 interface CachedProvider {
   eip1193Provider: FireblocksWeb3Provider;
   web3Provider: providers.Web3Provider;
 }
 
 /**
- * Singleton service for Fireblocks Web3 Provider integration.
+ * Singleton service for Fireblocks Web3 Provider integration (EVM chains).
  * Creates EIP-1193 compatible providers that sign transactions
  * via the Fireblocks API (no local private keys needed).
  */
 export class FireblocksService {
   private static instance: FireblocksService;
   private config: FireblocksConfig;
-  private privateKey: string | null = null;
   private providerCache: Map<string, CachedProvider> = new Map();
 
   private constructor(config: FireblocksConfig) {
@@ -36,14 +110,7 @@ export class FireblocksService {
 
   public static getInstance(): FireblocksService {
     if (!FireblocksService.instance) {
-      const configManager = ConfigManagerV2.getInstance();
-      const config: FireblocksConfig = {
-        apiKey: configManager.get('fireblocks.apiKey') || '',
-        privateKeyPath: configManager.get('fireblocks.privateKeyPath') || './conf/fireblocks/fireblocks-secret.pem',
-        apiBaseUrl: configManager.get('fireblocks.apiBaseUrl') || 'https://api.fireblocks.io',
-        pollingInterval: configManager.get('fireblocks.pollingInterval') || 1000,
-      };
-      FireblocksService.instance = new FireblocksService(config);
+      FireblocksService.instance = new FireblocksService(loadFireblocksConfig());
     }
     return FireblocksService.instance;
   }
@@ -52,41 +119,12 @@ export class FireblocksService {
    * Check if Fireblocks is properly configured with API key and PEM file.
    */
   public isConfigured(): boolean {
-    if (!this.config.apiKey || this.config.apiKey.trim() === '') {
-      return false;
-    }
-
-    try {
-      return fse.pathExistsSync(this.config.privateKeyPath);
-    } catch {
-      return false;
-    }
+    return isFireblocksConfigured(this.config);
   }
 
-  /**
-   * Load the PEM private key from disk (cached after first read).
-   */
-  private async loadPrivateKey(): Promise<string> {
-    if (this.privateKey) {
-      return this.privateKey;
-    }
-
-    if (!(await fse.pathExists(this.config.privateKeyPath))) {
-      throw new Error(`Fireblocks private key file not found: ${this.config.privateKeyPath}`);
-    }
-
-    const stat = await fse.stat(this.config.privateKeyPath);
-    const mode = stat.mode & 0o777;
-    if ((mode & 0o077) !== 0) {
-      logger.warn(
-        `Fireblocks PEM file ${this.config.privateKeyPath} has overly permissive permissions (${mode.toString(8)}). ` +
-          `Recommended: chmod 600`,
-      );
-    }
-
-    this.privateKey = await fse.readFile(this.config.privateKeyPath, 'utf8');
-    logger.info('Fireblocks API private key loaded successfully');
-    return this.privateKey;
+  // Keep static method for backward compatibility
+  public static validateVaultAccountId(vaultAccountId: number): void {
+    validateVaultAccountId(vaultAccountId);
   }
 
   /**
@@ -99,7 +137,7 @@ export class FireblocksService {
       return cached;
     }
 
-    const apiSecret = await this.loadPrivateKey();
+    const apiSecret = await loadFireblocksPemKey(this.config);
 
     const providerConfig: Record<string, unknown> = {
       apiKey: this.config.apiKey,
@@ -129,16 +167,9 @@ export class FireblocksService {
 
   /**
    * Get an ethers.js Signer for the given vault account and chain.
-   * The signer automatically signs transactions via Fireblocks API.
    */
-  public static validateVaultAccountId(vaultAccountId: number): void {
-    if (!Number.isInteger(vaultAccountId) || vaultAccountId < 0 || vaultAccountId > MAX_VAULT_ACCOUNT_ID) {
-      throw new Error(`Invalid vault account ID: must be an integer between 0 and ${MAX_VAULT_ACCOUNT_ID}`);
-    }
-  }
-
   public async getSigner(vaultAccountId: number, chainId: number, rpcUrl?: string): Promise<Signer> {
-    FireblocksService.validateVaultAccountId(vaultAccountId);
+    validateVaultAccountId(vaultAccountId);
     const { web3Provider } = await this.getOrCreateProvider(vaultAccountId, chainId, rpcUrl);
     return web3Provider.getSigner();
   }
@@ -156,7 +187,7 @@ export class FireblocksService {
    */
   public clearCache(): void {
     this.providerCache.clear();
-    this.privateKey = null;
+    resetPemKeyCache();
     logger.info('Fireblocks provider cache cleared');
   }
 

@@ -376,6 +376,7 @@ export interface FireblocksWalletData {
   address: string;
   vaultAccountId: number;
   chainId: number;
+  assetId?: string;
   addedAt: string;
 }
 
@@ -627,7 +628,8 @@ export async function sendTransaction(
 }
 
 /**
- * Send a Solana transaction
+ * Send a Solana transaction.
+ * Supports regular wallets (Keypair), hardware wallets, and Fireblocks wallets.
  */
 async function sendSolanaTransaction(
   fastify: FastifyInstance,
@@ -636,15 +638,19 @@ async function sendSolanaTransaction(
   toAddress: string,
 ): Promise<SendTransactionResponse> {
   const solana = await Solana.getInstance(req.network);
-  const wallet = await solana.getWallet(fromAddress);
   const amount = parseFloat(req.amount);
   const toPubkey = new PublicKey(toAddress);
+  const fromPubkey = new PublicKey(fromAddress);
 
   if (isNaN(amount) || amount <= 0) {
     throw fastify.httpErrors.badRequest('Invalid amount');
   }
 
+  // Determine wallet type
+  const useFireblocks = await isFireblocksWallet(req.chain, fromAddress);
+
   const transaction = new Transaction();
+  transaction.feePayer = fromPubkey;
   let tokenSymbol: string;
 
   if (!req.token || req.token.toUpperCase() === 'SOL') {
@@ -652,7 +658,7 @@ async function sendSolanaTransaction(
     const lamports = Math.floor(amount * 1e9);
     transaction.add(
       SystemProgram.transfer({
-        fromPubkey: wallet.publicKey,
+        fromPubkey,
         toPubkey,
         lamports,
       }),
@@ -675,7 +681,7 @@ async function sendSolanaTransaction(
 
     const programId = mintAccountInfo.owner.equals(TOKEN_2022_PROGRAM_ID) ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
 
-    const fromTokenAccount = getAssociatedTokenAddressSync(mintPubkey, wallet.publicKey, false, programId);
+    const fromTokenAccount = getAssociatedTokenAddressSync(mintPubkey, fromPubkey, false, programId);
     const toTokenAccount = getAssociatedTokenAddressSync(mintPubkey, toPubkey, false, programId);
 
     // Check if recipient's ATA exists, create it if not
@@ -684,7 +690,7 @@ async function sendSolanaTransaction(
       logger.info(`Creating ATA for recipient ${toAddress} for token ${tokenInfo.symbol}`);
       transaction.add(
         createAssociatedTokenAccountInstruction(
-          wallet.publicKey, // payer
+          fromPubkey, // payer
           toTokenAccount, // associatedToken
           toPubkey, // owner
           mintPubkey, // mint
@@ -697,21 +703,37 @@ async function sendSolanaTransaction(
     const tokenAmount = Math.floor(amount * Math.pow(10, tokenInfo.decimals));
 
     transaction.add(
-      createTransferInstruction(fromTokenAccount, toTokenAccount, wallet.publicKey, tokenAmount, [], programId),
+      createTransferInstruction(fromTokenAccount, toTokenAccount, fromPubkey, tokenAmount, [], programId),
     );
     tokenSymbol = tokenInfo.symbol;
   }
 
   try {
-    const { signature, fee } = await solana.sendAndConfirmTransaction(transaction, [wallet]);
+    let result: { signature: string; fee: number };
+
+    if (useFireblocks) {
+      // Fireblocks: sign via API, then send raw
+      const signedTx = await solana.signTransactionForAddress(fromAddress, transaction);
+      const { confirmed, signature, txData } = await solana.sendAndConfirmRawTransaction(signedTx);
+
+      if (!confirmed) {
+        throw new Error('Transaction failed to confirm');
+      }
+
+      result = { signature, fee: txData?.meta?.fee ? txData.meta.fee / 1e9 : 0 };
+    } else {
+      // Regular wallet: sign with keypair via sendAndConfirmTransaction
+      const wallet = await solana.getWallet(fromAddress);
+      result = await solana.sendAndConfirmTransaction(transaction, [wallet]);
+    }
 
     return {
-      signature,
+      signature: result.signature,
       status: 1, // CONFIRMED
       amount: req.amount,
       token: tokenSymbol,
       toAddress,
-      fee,
+      fee: result.fee,
     };
   } catch (error: unknown) {
     logger.error(`Solana send failed: ${(error as Error).message}`);

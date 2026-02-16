@@ -27,7 +27,7 @@ export async function executeSwap(
   const raydium = await Raydium.getInstance(network);
 
   // Prepare wallet and check if it's hardware
-  const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+  const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
   // Get pool info from address
   const poolInfo = await raydium.getAmmPoolInfo(poolAddress);
@@ -144,7 +144,7 @@ export async function executeSwap(
   transaction = (await raydium.signTransaction(
     transaction,
     walletAddress,
-    isHardwareWallet,
+    isExternalSigner,
     wallet,
   )) as VersionedTransaction;
 

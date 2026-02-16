@@ -2,8 +2,10 @@ import sensible from '@fastify/sensible';
 import { FastifyPluginAsync, FastifyInstance } from 'fastify';
 
 import { Ethereum } from '../../chains/ethereum/ethereum';
+import { Solana } from '../../chains/solana/solana';
+import { SolanaFireblocks, getSolanaAssetId } from '../../chains/solana/solana-fireblocks';
 import { updateDefaultWallet } from '../../config/utils';
-import { FireblocksService } from '../../services/fireblocks-service';
+import { FireblocksService, isFireblocksConfigured } from '../../services/fireblocks-service';
 import { logger } from '../../services/logger';
 import {
   AddFireblocksWalletRequest,
@@ -12,6 +14,53 @@ import {
   AddFireblocksWalletResponseSchema,
 } from '../schemas';
 import { validateChainName, getFireblocksWallets, saveFireblocksWallets, FireblocksWalletData } from '../utils';
+
+/**
+ * Resolve address and build wallet data for an Ethereum Fireblocks wallet.
+ */
+async function resolveEthereumFireblocks(
+  vaultAccountId: number,
+  network: string,
+): Promise<{ address: string; walletData: Omit<FireblocksWalletData, 'addedAt'> }> {
+  const fireblocksService = FireblocksService.getInstance();
+  const ethereum = await Ethereum.getInstance(network);
+  await ethereum.init();
+
+  const address = await fireblocksService.getAddress(vaultAccountId, ethereum.chainId, ethereum.rpcUrl);
+  const validatedAddress = Ethereum.validateAddress(address);
+
+  return {
+    address: validatedAddress,
+    walletData: {
+      address: validatedAddress,
+      vaultAccountId,
+      chainId: ethereum.chainId,
+    },
+  };
+}
+
+/**
+ * Resolve address and build wallet data for a Solana Fireblocks wallet.
+ */
+async function resolveSolanaFireblocks(
+  vaultAccountId: number,
+  network: string,
+): Promise<{ address: string; walletData: Omit<FireblocksWalletData, 'addedAt'> }> {
+  const solanaFireblocks = new SolanaFireblocks();
+  const address = await solanaFireblocks.getAddress(vaultAccountId, network);
+  const validatedAddress = Solana.validateAddress(address);
+  const assetId = getSolanaAssetId(network);
+
+  return {
+    address: validatedAddress,
+    walletData: {
+      address: validatedAddress,
+      vaultAccountId,
+      chainId: 0, // Solana doesn't use numeric chainId in the same way
+      assetId,
+    },
+  };
+}
 
 async function addFireblocksWallet(
   fastify: FastifyInstance,
@@ -24,14 +73,13 @@ async function addFireblocksWallet(
     throw fastify.httpErrors.badRequest(`Unrecognized chain name: ${req.chain}`);
   }
 
-  // Only EVM chains supported for now
-  if (req.chain.toLowerCase() !== 'ethereum') {
-    throw fastify.httpErrors.badRequest('Fireblocks wallet integration currently supports only Ethereum/EVM chains');
+  const chain = req.chain.toLowerCase();
+  if (chain !== 'ethereum' && chain !== 'solana') {
+    throw fastify.httpErrors.badRequest('Fireblocks wallet integration supports Ethereum and Solana chains');
   }
 
   // Check Fireblocks is configured
-  const fireblocksService = FireblocksService.getInstance();
-  if (!fireblocksService.isConfigured()) {
+  if (!isFireblocksConfigured()) {
     throw fastify.httpErrors.badRequest(
       'Fireblocks is not configured. Please set apiKey and privateKeyPath in conf/fireblocks.yml',
     );
@@ -44,28 +92,24 @@ async function addFireblocksWallet(
     throw fastify.httpErrors.badRequest('Invalid vault account ID: must be a non-negative integer');
   }
 
-  const network = req.network || 'mainnet';
+  // Determine default network per chain
+  const network = req.network || (chain === 'solana' ? 'mainnet-beta' : 'mainnet');
 
   try {
-    // Get the Ethereum instance to resolve chainId and rpcUrl
-    const ethereum = await Ethereum.getInstance(network);
-    await ethereum.init();
+    // Resolve address based on chain type
+    const { address: validatedAddress, walletData: partialData } =
+      chain === 'solana'
+        ? await resolveSolanaFireblocks(req.vaultAccountId, network)
+        : await resolveEthereumFireblocks(req.vaultAccountId, network);
 
-    // Get address from Fireblocks for this vault account
-    const address = await fireblocksService.getAddress(req.vaultAccountId, ethereum.chainId, ethereum.rpcUrl);
-
-    // Validate address format
-    const validatedAddress = Ethereum.validateAddress(address);
-    logger.info(`Fireblocks vault ${req.vaultAccountId} resolved to address: ${validatedAddress}`);
+    logger.info(`Fireblocks vault ${req.vaultAccountId} resolved to ${chain} address: ${validatedAddress}`);
 
     // Check for duplicates
     const existingWallets = await getFireblocksWallets(req.chain);
     const existingIndex = existingWallets.findIndex((w) => w.address.toLowerCase() === validatedAddress.toLowerCase());
 
     const walletData: FireblocksWalletData = {
-      address: validatedAddress,
-      vaultAccountId: req.vaultAccountId,
-      chainId: ethereum.chainId,
+      ...partialData,
       addedAt: new Date().toISOString(),
     };
 
@@ -126,7 +170,7 @@ export const addFireblocksWalletRoute: FastifyPluginAsync = async (fastify) => {
     '/add-fireblocks',
     {
       schema: {
-        description: 'Add a Fireblocks vault wallet (EVM chains)',
+        description: 'Add a Fireblocks vault wallet (Ethereum/EVM or Solana)',
         tags: ['/wallet'],
         body: AddFireblocksWalletRequestSchema,
         response: {

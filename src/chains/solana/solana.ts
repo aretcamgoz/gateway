@@ -39,8 +39,13 @@ import { ConfigManagerCertPassphrase } from '../../services/config-manager-cert-
 import { ConfigManagerV2 } from '../../services/config-manager-v2';
 import { logger, redactUrl } from '../../services/logger';
 import { TokenService } from '../../services/token-service';
-import { getSafeWalletFilePath, isHardwareWallet as isHardwareWalletUtil } from '../../wallet/utils';
+import {
+  getSafeWalletFilePath,
+  isHardwareWallet as isHardwareWalletUtil,
+  isFireblocksWallet as isFireblocksWalletUtil,
+} from '../../wallet/utils';
 
+import { SolanaFireblocks } from './solana-fireblocks';
 import { SolanaPriorityFees } from './solana-priority-fees';
 import { SolanaNetworkConfig, getSolanaNetworkConfig, getSolanaChainConfig } from './solana.config';
 
@@ -289,6 +294,51 @@ export class Solana {
       logger.error(`Error checking hardware wallet status: ${error.message}`);
       return false;
     }
+  }
+
+  /**
+   * Check if an address is a Fireblocks wallet
+   */
+  async isFireblocksWallet(address: string): Promise<boolean> {
+    try {
+      return await isFireblocksWalletUtil('solana', address);
+    } catch (error) {
+      logger.error(`Error checking Fireblocks wallet status: ${error.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Sign a transaction using the appropriate wallet type (regular, hardware, or Fireblocks).
+   * Returns the signed transaction ready for sending via sendAndConfirmRawTransaction.
+   */
+  async signTransactionForAddress(
+    address: string,
+    transaction: Transaction | VersionedTransaction,
+  ): Promise<Transaction | VersionedTransaction> {
+    // Check Fireblocks first (most specific)
+    if (await this.isFireblocksWallet(address)) {
+      const solanaFireblocks = new SolanaFireblocks();
+      return solanaFireblocks.signTransaction(address, transaction, this.network);
+    }
+
+    // Check hardware wallet
+    if (await this.isHardwareWallet(address)) {
+      // Hardware wallet signing is handled externally (e.g., via Ledger)
+      // The SolanaLedger class handles this path
+      const { SolanaLedger } = await import('./solana-ledger');
+      const ledger = new SolanaLedger();
+      return ledger.signTransaction(address, transaction);
+    }
+
+    // Regular software wallet — sign with keypair
+    const keypair = await this.getWallet(address);
+    if (transaction instanceof VersionedTransaction) {
+      transaction.sign([keypair]);
+    } else {
+      transaction.sign(keypair);
+    }
+    return transaction;
   }
 
   /**
@@ -1312,6 +1362,168 @@ export class Solana {
     }
 
     throw new Error(`Transaction failed to confirm after ${this.config.confirmRetryCount} attempts`);
+  }
+
+  /**
+   * Unified sign-and-send: handles all wallet types (regular, hardware, Fireblocks).
+   * Adds compute budget instructions, signs with the appropriate method, and sends.
+   */
+  public async signAndSend(
+    address: string,
+    tx: Transaction | VersionedTransaction,
+    priorityFeePerCU?: number,
+  ): Promise<{ signature: string; fee: number }> {
+    const isExternal = (await this.isFireblocksWallet(address)) || (await this.isHardwareWallet(address));
+
+    if (!isExternal) {
+      // Regular wallet: use existing sendAndConfirmTransaction with keypair
+      const wallet = await this.getWallet(address);
+      return this.sendAndConfirmTransaction(tx, [wallet], priorityFeePerCU);
+    }
+
+    // External signer: replicate compute budget logic, then sign externally
+    const currentPriorityFee = priorityFeePerCU ?? (await this.estimateGasPrice());
+
+    let computeUnitsToUse: number;
+    try {
+      const simulationResult =
+        tx instanceof Transaction
+          ? (await this.connection.simulateTransaction(tx)).value
+          : (await this.connection.simulateTransaction(tx, { replaceRecentBlockhash: true, sigVerify: false })).value;
+
+      computeUnitsToUse = simulationResult.unitsConsumed
+        ? Math.ceil(simulationResult.unitsConsumed * 1.1)
+        : this.config.defaultComputeUnits;
+    } catch {
+      computeUnitsToUse = this.config.defaultComputeUnits;
+    }
+
+    // Add compute budget instructions and set blockhash (without signing)
+    if (tx instanceof Transaction) {
+      tx = await this.prepareTxUnsigned(tx, currentPriorityFee, computeUnitsToUse, address);
+    } else {
+      tx = this.prepareVersionedTxUnsigned(tx, currentPriorityFee, computeUnitsToUse);
+    }
+
+    // Sign via external signer
+    tx = await this.signTransactionForAddress(address, tx);
+
+    // Send the signed transaction
+    const serializedTx = tx.serialize();
+    const { confirmed, signature, txData } = await this._sendAndConfirmRawTransaction(serializedTx);
+
+    if (confirmed && txData) {
+      const actualFee = this.getFee(txData);
+      return { signature, fee: actualFee };
+    }
+
+    throw new Error(`Transaction failed to confirm after ${this.config.confirmRetryCount} attempts`);
+  }
+
+  /**
+   * Prepare a legacy transaction with compute budget but WITHOUT signing.
+   * Used for external signers (Fireblocks, hardware wallets).
+   */
+  private async prepareTxUnsigned(
+    tx: Transaction,
+    currentPriorityFee: number,
+    computeUnitsToUse: number,
+    feePayer: string,
+  ): Promise<Transaction> {
+    const priorityFeeMicroLamports = Math.floor(currentPriorityFee * 1_000_000);
+    const priorityFeeInstruction = ComputeBudgetProgram.setComputeUnitPrice({
+      microLamports: priorityFeeMicroLamports,
+    });
+
+    tx.instructions = [
+      ...tx.instructions.filter((inst) => !inst.programId.equals(ComputeBudgetProgram.programId)),
+      priorityFeeInstruction,
+    ];
+
+    tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitsToUse }));
+
+    const {
+      value: { lastValidBlockHeight, blockhash },
+    } = await this.connection.getLatestBlockhashAndContext('confirmed');
+
+    tx.lastValidBlockHeight = lastValidBlockHeight;
+    tx.recentBlockhash = blockhash;
+    tx.feePayer = new PublicKey(feePayer);
+
+    return tx;
+  }
+
+  /**
+   * Prepare a versioned transaction with compute budget but WITHOUT signing.
+   * Used for external signers (Fireblocks, hardware wallets).
+   */
+  private prepareVersionedTxUnsigned(
+    tx: VersionedTransaction,
+    currentPriorityFee: number,
+    computeUnitsToUse: number,
+  ): VersionedTransaction {
+    const originalMessage = tx.message;
+    const priorityFeeMicroLamports = Math.floor(currentPriorityFee * 1_000_000);
+    const computeBudgetInstructions = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitsToUse }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
+    ];
+
+    const computeBudgetProgramIndex = originalMessage.staticAccountKeys.findIndex((key) =>
+      key.equals(ComputeBudgetProgram.programId),
+    );
+
+    if (computeBudgetProgramIndex === -1) {
+      const originalStaticCount = originalMessage.staticAccountKeys.length;
+      const newStaticKeys = [...originalMessage.staticAccountKeys, ComputeBudgetProgram.programId];
+
+      const originalInstructions = originalMessage.compiledInstructions.map((ix) => ({
+        ...ix,
+        accountKeyIndexes: ix.accountKeyIndexes.map((index) => (index >= originalStaticCount ? index + 1 : index)),
+      }));
+
+      const modifiedInstructions = [
+        ...computeBudgetInstructions.map((ix) => ({
+          programIdIndex: newStaticKeys.indexOf(ComputeBudgetProgram.programId),
+          accountKeyIndexes: [] as number[],
+          data: ix.data instanceof Buffer ? new Uint8Array(ix.data) : ix.data,
+        })),
+        ...originalInstructions,
+      ];
+
+      return new VersionedTransaction(
+        new MessageV0({
+          header: originalMessage.header,
+          staticAccountKeys: newStaticKeys,
+          recentBlockhash: originalMessage.recentBlockhash!,
+          compiledInstructions: modifiedInstructions,
+          addressTableLookups: originalMessage.addressTableLookups,
+        }),
+      );
+    } else {
+      const nonComputeBudgetInstructions = originalMessage.compiledInstructions.filter(
+        (ix) => !originalMessage.staticAccountKeys[ix.programIdIndex].equals(ComputeBudgetProgram.programId),
+      );
+
+      const modifiedInstructions = [
+        ...computeBudgetInstructions.map((ix) => ({
+          programIdIndex: computeBudgetProgramIndex,
+          accountKeyIndexes: [] as number[],
+          data: ix.data instanceof Buffer ? new Uint8Array(ix.data) : ix.data,
+        })),
+        ...nonComputeBudgetInstructions,
+      ];
+
+      return new VersionedTransaction(
+        new MessageV0({
+          header: originalMessage.header,
+          staticAccountKeys: originalMessage.staticAccountKeys,
+          recentBlockhash: originalMessage.recentBlockhash,
+          compiledInstructions: modifiedInstructions,
+          addressTableLookups: originalMessage.addressTableLookups,
+        }),
+      );
+    }
   }
 
   private async prepareTx(
