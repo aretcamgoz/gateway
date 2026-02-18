@@ -44,9 +44,14 @@ export class SolanaFireblocks {
     }
 
     const secretKey = await loadFireblocksPemKey(this.config);
+    // The @fireblocks/ts-sdk expects basePath with /v1 suffix (e.g. 'https://api.fireblocks.io/v1'),
+    // but the config template stores the base URL without it. Normalize here.
+    const basePath = this.config.apiBaseUrl.endsWith('/v1')
+      ? this.config.apiBaseUrl
+      : `${this.config.apiBaseUrl.replace(/\/+$/, '')}/v1`;
     this.fireblocksClient = new Fireblocks({
       apiKey: this.config.apiKey,
-      basePath: this.config.apiBaseUrl,
+      basePath,
       secretKey,
     });
     return this.fireblocksClient;
