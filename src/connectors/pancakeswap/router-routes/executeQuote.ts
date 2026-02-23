@@ -86,6 +86,12 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
 
       // Wait for confirmation with timeout
       txReceipt = await ethereum.handleTransactionExecution(txResponse);
+
+      if (!txReceipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${txResponse.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     } else {
       // Regular wallet flow
       let wallet;
@@ -99,7 +105,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       // Get gas options with increased gas limit for Universal Router V2
       // Pancakeswap Universal Router V2 swaps typically use between 200k-500k gas
       const gasLimit = 500000; // Increased for Universal Router V2
-      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit, walletAddress);
       logger.info(`Using gas limit: ${gasOptions.gasLimit?.toString() || gasLimit}`);
 
       // Build transaction parameters with gas options
@@ -118,7 +124,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       logger.info(`Transaction sent: ${txResponse.hash}`);
 
       // Wait for transaction confirmation with timeout
-      txReceipt = await ethereum.handleTransactionExecution(txResponse);
+      txReceipt = await ethereum.handleTransactionExecutionForAddress(txResponse, walletAddress);
     }
 
     // Log transaction info if available

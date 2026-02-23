@@ -230,7 +230,7 @@ export async function openPosition(
 
   let tx;
   try {
-    const txParams = await ethereum.prepareGasOptions(undefined, CLMM_OPEN_POSITION_GAS_LIMIT);
+    const txParams = await ethereum.prepareGasOptions(undefined, CLMM_OPEN_POSITION_GAS_LIMIT, walletAddress);
     txParams.value = BigNumber.from(value.toString());
     tx = await positionManager.multicall([calldata], txParams);
   } catch (txError: any) {
@@ -239,7 +239,11 @@ export async function openPosition(
   }
 
   // Wait for transaction confirmation
-  const receipt = await ethereum.handleTransactionExecution(tx);
+  const receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+  if (!receipt) {
+    throw httpErrors.gatewayTimeout(`Transaction ${tx.hash} is still pending after timeout. Check status manually.`);
+  }
 
   // Find the NFT ID from the transaction logs
   let positionId = '';

@@ -18,3 +18,8 @@ privateKeyPath: './conf/fireblocks/fireblocks-secret.pem'
 # Production: https://api.fireblocks.io (default)
 # Sandbox: https://sandbox-api.fireblocks.io
 apiBaseUrl: 'https://api.fireblocks.io'
+
+# Transaction timeout for Fireblocks wallet operations (in milliseconds)
+# Fireblocks multi-step signing (approval → signing → broadcast) takes longer than local wallets
+# Default: 120000 (120 seconds)
+transactionTimeoutMs: 120000

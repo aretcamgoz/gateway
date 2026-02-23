@@ -119,6 +119,10 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
       // Wait for confirmation with timeout
       receipt = await ethereum.handleTransactionExecution(txResponse);
 
+      if (!receipt) {
+        throw fastify.httpErrors.gatewayTimeout(`Transaction is still pending after timeout. Check status manually.`);
+      }
+
       transaction = {
         hash: receipt.transactionHash,
         nonce: nonce,
@@ -146,7 +150,7 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
       }
 
       // Prepare gas options for unwrap transaction
-      const gasOptions = await ethereum.prepareGasOptions(undefined, UNWRAP_GAS_LIMIT);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, UNWRAP_GAS_LIMIT, address);
       const params: any = {
         ...gasOptions,
         nonce: await ethereum.provider.getTransactionCount(signerAddress),
@@ -157,8 +161,14 @@ export async function unwrapEthereum(fastify: FastifyInstance, network: string, 
       transaction = await signer.sendTransaction(withdrawTx);
       nonce = transaction.nonce;
 
-      // Wait for transaction confirmation with timeout
-      receipt = await ethereum.handleTransactionExecution(transaction);
+      // Wait for transaction confirmation with wallet-aware timeout
+      receipt = await ethereum.handleTransactionExecutionForAddress(transaction, address);
+    }
+
+    if (!receipt) {
+      throw fastify.httpErrors.gatewayTimeout(
+        `Transaction ${transaction.hash} is still pending after timeout. Check status manually.`,
+      );
     }
 
     // Calculate actual fee from receipt

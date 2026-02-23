@@ -144,7 +144,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       logger.info(`Transaction sent: ${txHash}`);
 
       // Wait for confirmation with timeout
-      txReceipt = await ethereum.handleTransactionExecution(txResponse);
+      txReceipt = await ethereum.handleTransactionExecutionForAddress(txResponse, walletAddress);
     } else {
       // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
       let wallet;
@@ -158,7 +158,7 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       // Get gas options with increased gas limit for Universal Router V2
       // Uniswap Universal Router V2 swaps typically use between 200k-500k gas
       const gasLimit = 500000; // Increased for Universal Router V2
-      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, gasLimit, walletAddress);
       logger.info(`Using gas limit: ${gasOptions.gasLimit?.toString() || gasLimit}`);
 
       // Build transaction parameters with gas options
@@ -177,8 +177,13 @@ async function executeQuote(walletAddress: string, network: string, quoteId: str
       txHash = txResponse.hash;
       logger.info(`Transaction sent: ${txHash}`);
 
-      // Wait for transaction confirmation with timeout
-      txReceipt = await ethereum.handleTransactionExecution(txResponse);
+      // Fireblocks wallets: skip confirmation wait, return pending status.
+      // User can poll /chains/ethereum/poll to check status.
+      if (!(await ethereum.isFireblocksWallet(walletAddress))) {
+        txReceipt = await ethereum.handleTransactionExecutionForAddress(txResponse, walletAddress);
+      } else {
+        logger.info(`Fireblocks async swap: skipping confirmation wait for tx ${txHash}`);
+      }
     }
 
     // Log transaction info if available

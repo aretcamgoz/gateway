@@ -381,7 +381,7 @@ export class UniversalRouterService {
 
     try {
       // Get gas options from Ethereum
-      const gasOptions = await ethereum.prepareGasOptions(undefined, 500000);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, 500000, from);
       logger.info(`[UniversalRouter] Gas options: ${JSON.stringify(gasOptions)}`);
 
       const gasEstimate = await this.provider.estimateGas({

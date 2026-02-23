@@ -103,5 +103,12 @@
     "symbol": "WSTETH",
     "address": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
     "decimals": 18
+  },
+  {
+    "chainId": 1,
+    "name": "Tether Gold",
+    "symbol": "XAUt",
+    "address": "0x68749665FF8D2d112Fa859AA293F07A622782F38",
+    "decimals": 6
   }
 ]

@@ -7,6 +7,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { wrapEthereum } from '../../../chains/ethereum/routes/wrap';
 import { AddLiquidityResponseType, AddLiquidityResponse } from '../../../schemas/amm-schema';
+import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
 import { Pancakeswap } from '../pancakeswap';
 import { PancakeswapConfig } from '../pancakeswap.config';
@@ -180,7 +181,11 @@ async function addLiquidity(
     // Add liquidity Token + ETH
     // Convert gasPrice from wei to gwei if provided
     const gasPriceGwei = gasPrice ? parseFloat(utils.formatUnits(gasPrice, 'gwei')) : undefined;
-    const gasOptions = await ethereum.prepareGasOptions(gasPriceGwei, maxGas || AMM_ADD_LIQUIDITY_GAS_LIMIT);
+    const gasOptions = await ethereum.prepareGasOptions(
+      gasPriceGwei,
+      maxGas || AMM_ADD_LIQUIDITY_GAS_LIMIT,
+      walletAddress,
+    );
     gasOptions.value = quote.rawQuoteTokenAmount;
 
     tx = await router.addLiquidityETH(
@@ -242,7 +247,11 @@ async function addLiquidity(
     // Add liquidity Token + Token
     // Convert gasPrice from wei to gwei if provided
     const gasPriceGwei = gasPrice ? parseFloat(utils.formatUnits(gasPrice, 'gwei')) : undefined;
-    const gasOptions = await ethereum.prepareGasOptions(gasPriceGwei, maxGas || AMM_ADD_LIQUIDITY_GAS_LIMIT);
+    const gasOptions = await ethereum.prepareGasOptions(
+      gasPriceGwei,
+      maxGas || AMM_ADD_LIQUIDITY_GAS_LIMIT,
+      walletAddress,
+    );
 
     tx = await router.addLiquidity(
       quote.baseTokenObj.address,
@@ -258,7 +267,11 @@ async function addLiquidity(
   }
 
   // Wait for transaction confirmation
-  const receipt = await ethereum.handleTransactionExecution(tx);
+  const receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+  if (!receipt) {
+    throw httpErrors.gatewayTimeout(`Transaction ${tx.hash} is still pending after timeout. Check status manually.`);
+  }
 
   // Calculate gas fee
   const gasFee = formatTokenAmount(

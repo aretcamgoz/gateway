@@ -8,7 +8,7 @@ import { createRateLimitAwareEthereumProvider } from '../../rpc/rpc-connection-i
 import { TokenValue, tokenValueToString } from '../../services/base';
 import { ConfigManagerCertPassphrase } from '../../services/config-manager-cert-passphrase';
 import { ConfigManagerV2 } from '../../services/config-manager-v2';
-import { FireblocksService } from '../../services/fireblocks-service';
+import { FireblocksService, loadFireblocksConfig } from '../../services/fireblocks-service';
 import { logger, redactUrl } from '../../services/logger';
 import { TokenService } from '../../services/token-service';
 import {
@@ -60,6 +60,7 @@ export class Ethereum {
   } = {};
   private static GAS_PRICE_CACHE_MS = 10000; // 10 second cache
   private _transactionExecutionTimeoutMs: number;
+  private _fireblocksTransactionTimeoutMs: number;
 
   // For backward compatibility
   public get chain(): string {
@@ -78,6 +79,7 @@ export class Ethereum {
     this.priorityFee = config.priorityFee;
     this.baseFeeMultiplier = config.baseFeeMultiplier || 1.2; // Default to 1.2
     this._transactionExecutionTimeoutMs = config.transactionExecutionTimeoutMs ?? 30000; // Default to 30 seconds
+    this._fireblocksTransactionTimeoutMs = loadFireblocksConfig().transactionTimeoutMs;
 
     // Get chain config for etherscanAPIKey
     const chainConfig = getEthereumChainConfig();
@@ -332,12 +334,31 @@ export class Ethereum {
    * @param gasLimit Gas limit (optional, defaults to 300000)
    * @returns Gas options object for ethers.js transaction
    */
-  public async prepareGasOptions(gasPrice?: number, gasLimit?: number): Promise<any> {
+  public async prepareGasOptions(gasPrice?: number, gasLimit?: number, walletAddress?: string): Promise<any> {
     const gasOptions: any = {};
 
     // Set default gas limit if not provided
     const DEFAULT_GAS_LIMIT = 300000;
     gasOptions.gasLimit = gasLimit ?? DEFAULT_GAS_LIMIT;
+
+    // For Fireblocks wallets, pre-populate nonce and fee data.
+    // The hybrid provider handles RPC routing correctly, but pre-populating
+    // avoids extra round-trips during transaction submission.
+    if (walletAddress && (await this.isFireblocksWallet(walletAddress))) {
+      gasOptions.nonce = await this.provider.getTransactionCount(walletAddress);
+      const feeData = await this.provider.getFeeData();
+      if (feeData.maxFeePerGas && feeData.maxPriorityFeePerGas) {
+        gasOptions.type = 2;
+        gasOptions.maxFeePerGas = feeData.maxFeePerGas;
+        gasOptions.maxPriorityFeePerGas = feeData.maxPriorityFeePerGas;
+      } else {
+        gasOptions.gasPrice = feeData.gasPrice || (await this.provider.getGasPrice());
+      }
+      logger.info(
+        `Using gateway-sourced gas options for Fireblocks address ${walletAddress} (gasLimit: ${gasOptions.gasLimit}, nonce: ${gasOptions.nonce})`,
+      );
+      return gasOptions;
+    }
 
     // Check if the network supports EIP-1559
     const eip1559Networks = ['mainnet', 'polygon', 'arbitrum', 'optimism', 'base', 'sepolia'];
@@ -811,15 +832,16 @@ export class Ethereum {
   ): Promise<providers.TransactionResponse> {
     logger.info(`Approving ${amount.toString()} tokens for spender ${spender}`);
 
-    // Prepare gas options for approval transaction
     const signerAddress = await signer.getAddress();
-    const gasOptions = await this.prepareGasOptions();
+    // prepareGasOptions handles both Fireblocks (gasLimit + nonce only) and regular wallets (full gas params)
+    const gasOptions = await this.prepareGasOptions(undefined, undefined, signerAddress);
+
     const params: any = {
       ...gasOptions,
-      nonce: await this.provider.getTransactionCount(signerAddress),
+      // For non-Fireblocks wallets, override nonce (prepareGasOptions doesn't set it for regular wallets)
+      ...(!gasOptions.nonce ? { nonce: await this.provider.getTransactionCount(signerAddress) } : {}),
     };
 
-    // Don't add gasPrice when using EIP-1559 parameters
     return contract.approve(spender, amount, params);
   }
 
@@ -966,6 +988,39 @@ export class Ethereum {
   }
 
   public async handleTransactionExecution(tx: TransactionResponse): Promise<providers.TransactionReceipt | null> {
+    return this.handleTransactionExecutionWithTimeout(tx, this._transactionExecutionTimeoutMs);
+  }
+
+  /**
+   * Wallet-aware transaction execution that auto-detects Fireblocks wallets
+   * and uses an extended timeout for their multi-step signing process.
+   */
+  public async handleTransactionExecutionForAddress(
+    tx: TransactionResponse,
+    address: string,
+  ): Promise<providers.TransactionReceipt | null> {
+    const timeoutMs = await this.getTimeoutForWallet(address);
+    return this.handleTransactionExecutionWithTimeout(tx, timeoutMs);
+  }
+
+  /**
+   * Get the appropriate transaction timeout for a wallet address.
+   * Fireblocks wallets use a longer timeout due to multi-step signing.
+   */
+  public async getTimeoutForWallet(address: string): Promise<number> {
+    if (await this.isFireblocksWallet(address)) {
+      logger.info(
+        `Using Fireblocks transaction timeout (${this._fireblocksTransactionTimeoutMs}ms) for address ${address}`,
+      );
+      return this._fireblocksTransactionTimeoutMs;
+    }
+    return this._transactionExecutionTimeoutMs;
+  }
+
+  private async handleTransactionExecutionWithTimeout(
+    tx: TransactionResponse,
+    timeoutMs: number,
+  ): Promise<providers.TransactionReceipt | null> {
     return await Promise.race([
       tx.wait(1).then((receipt) => {
         // Transaction confirmed (status: 1) or failed/reverted (status: 0)
@@ -980,9 +1035,9 @@ export class Ethereum {
           // Return null to indicate pending - the caller should check for null
           // Note: Do NOT return a fake receipt with status: 0, because in Ethereum
           // receipt.status === 0 means "reverted/failed", not "pending"
-          logger.warn(`Transaction ${tx.hash} is still pending after timeout`);
+          logger.warn(`Transaction ${tx.hash} is still pending after ${timeoutMs}ms timeout`);
           resolve(null);
-        }, this._transactionExecutionTimeoutMs),
+        }, timeoutMs),
       ),
     ]);
   }

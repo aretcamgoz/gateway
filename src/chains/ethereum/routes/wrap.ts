@@ -111,6 +111,10 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       // Wait for confirmation with timeout
       receipt = await ethereum.handleTransactionExecution(txResponse);
 
+      if (!receipt) {
+        throw fastify.httpErrors.gatewayTimeout(`Transaction is still pending after timeout. Check status manually.`);
+      }
+
       transaction = {
         hash: receipt.transactionHash,
         nonce: nonce,
@@ -130,7 +134,7 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
 
       // Prepare gas options for wrap transaction
       const signerAddress = await signer.getAddress();
-      const gasOptions = await ethereum.prepareGasOptions(undefined, WRAP_GAS_LIMIT);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, WRAP_GAS_LIMIT, address);
       const params: any = {
         ...gasOptions,
         nonce: await ethereum.provider.getTransactionCount(signerAddress),
@@ -142,8 +146,14 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       transaction = await signer.sendTransaction(depositTx);
       nonce = transaction.nonce;
 
-      // Wait for transaction confirmation with timeout
-      receipt = await ethereum.handleTransactionExecution(transaction);
+      // Wait for transaction confirmation with wallet-aware timeout
+      receipt = await ethereum.handleTransactionExecutionForAddress(transaction, address);
+    }
+
+    if (!receipt) {
+      throw fastify.httpErrors.gatewayTimeout(
+        `Transaction ${transaction.hash} is still pending after timeout. Check status manually.`,
+      );
     }
 
     // Calculate actual fee from receipt

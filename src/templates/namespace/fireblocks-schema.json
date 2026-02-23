@@ -13,6 +13,10 @@
     "apiBaseUrl": {
       "type": "string",
       "description": "Fireblocks API base URL (production or sandbox)"
+    },
+    "transactionTimeoutMs": {
+      "type": "number",
+      "description": "Transaction timeout for Fireblocks wallet operations in milliseconds (default: 120000)"
     }
   },
   "additionalProperties": true

@@ -33,6 +33,8 @@ export class HttpError extends Error {
         return 'Bad Gateway';
       case 503:
         return 'Service Unavailable';
+      case 504:
+        return 'Gateway Timeout';
       default:
         return 'Error';
     }
@@ -62,6 +64,10 @@ export function forbidden(message: string): HttpError {
   return new HttpError(403, message);
 }
 
+export function gatewayTimeout(message: string): HttpError {
+  return new HttpError(504, message);
+}
+
 /**
  * HTTP errors object - drop-in replacement for fastify.httpErrors
  */
@@ -71,5 +77,6 @@ export const httpErrors = {
   internalServerError,
   serviceUnavailable,
   forbidden,
+  gatewayTimeout,
   createError: (statusCode: number, message: string) => new HttpError(statusCode, message),
 };

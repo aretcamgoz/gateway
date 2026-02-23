@@ -91,10 +91,14 @@ export async function collectFees(
     wallet,
   );
 
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_COLLECT_FEES_GAS_LIMIT);
+  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_COLLECT_FEES_GAS_LIMIT, walletAddress);
   txParams.value = BigNumber.from(value.toString());
   const tx = await positionManagerWithSigner.multicall([calldata], txParams);
-  const receipt = await ethereum.handleTransactionExecution(tx);
+  const receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+  if (!receipt) {
+    throw httpErrors.gatewayTimeout(`Transaction ${tx.hash} is still pending after timeout. Check status manually.`);
+  }
 
   const gasFee = formatTokenAmount(receipt.gasUsed.mul(receipt.effectiveGasPrice).toString(), 18);
   const token0FeeAmount = formatTokenAmount(feeAmount0.toString(), token0.decimals);

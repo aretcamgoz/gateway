@@ -788,7 +788,19 @@ async function sendEthereumTransaction(
   }
 
   try {
-    const receipt = await ethereum.handleTransactionExecution(txResponse);
+    const receipt = await ethereum.handleTransactionExecutionForAddress(txResponse, fromAddress);
+
+    if (!receipt) {
+      return {
+        signature: txResponse.hash,
+        status: 0, // Pending
+        amount: req.amount,
+        token: tokenSymbol,
+        toAddress,
+        fee: 0,
+      };
+    }
+
     const fee = receipt.gasUsed
       ? parseFloat(utils.formatEther(receipt.gasUsed.mul(receipt.effectiveGasPrice || BigNumber.from(0))))
       : 0;

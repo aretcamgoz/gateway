@@ -61,7 +61,7 @@ async function executeQuote(
   };
 
   const txResponse = await wallet.sendTransaction(txData);
-  const txReceipt = await ethereum.handleTransactionExecution(txResponse);
+  const txReceipt = await ethereum.handleTransactionExecutionForAddress(txResponse, walletAddress);
 
   // Get token info for formatting amounts
   const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);

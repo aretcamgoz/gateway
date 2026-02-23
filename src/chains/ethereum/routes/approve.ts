@@ -202,10 +202,27 @@ export async function approveEthereumToken(
         // Call approve function
         const tx = await ethereum.approveERC20(contract, signer, spenderAddress, amountBigNumber);
 
-        // Wait for the transaction to be mined with timeout (60 seconds for approvals)
-        const receipt = await ethereum.handleTransactionExecution(tx);
+        // Fireblocks wallets: return tx hash immediately without waiting for confirmation.
+        // User can poll /chains/ethereum/poll to check status.
+        if (await ethereum.isFireblocksWallet(address)) {
+          logger.info(`Fireblocks async approve: returning tx hash ${tx.hash} immediately (pending)`);
+          return {
+            signature: tx.hash,
+            status: 0,
+            data: {
+              tokenAddress: fullToken.address,
+              spender: isUniversalRouter ? universalRouterAddress || spenderAddress : spenderAddress,
+              amount: bigNumberWithDecimalToStr(amountBigNumber, fullToken.decimals),
+              nonce: tx.nonce,
+              fee: '0',
+            },
+          };
+        }
 
-        if (receipt.status === -1) {
+        // Non-Fireblocks: wait for the transaction to be mined
+        const receipt = await ethereum.handleTransactionExecutionForAddress(tx, address);
+
+        if (!receipt || receipt.status === -1) {
           throw new Error('Transaction timed out or failed to get receipt');
         }
 
@@ -312,7 +329,7 @@ export async function approveEthereumToken(
         );
 
         // Prepare gas options for Permit2 approval transaction
-        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT);
+        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT, address);
 
         const permit2Tx = await permit2Contract.approve(
           fullToken.address,
@@ -322,8 +339,24 @@ export async function approveEthereumToken(
           gasOptions,
         );
 
-        // Wait for confirmation with extended timeout
-        const permit2Receipt = await ethereum.handleTransactionExecution(permit2Tx);
+        // Fireblocks wallets: return Permit2 tx hash immediately
+        if (await ethereum.isFireblocksWallet(address)) {
+          logger.info(`Fireblocks async Permit2 approve: returning tx hash ${permit2Tx.hash} immediately (pending)`);
+          return {
+            signature: permit2Tx.hash,
+            status: 0,
+            data: {
+              tokenAddress: fullToken.address,
+              spender: universalRouterAddress || spenderAddress,
+              amount: bigNumberWithDecimalToStr(amountBigNumber, fullToken.decimals),
+              nonce: permit2Tx.nonce,
+              fee: '0',
+            },
+          };
+        }
+
+        // Non-Fireblocks: wait for confirmation
+        const permit2Receipt = await ethereum.handleTransactionExecutionForAddress(permit2Tx, address);
 
         if (!permit2Receipt || permit2Receipt.status === -1) {
           throw new Error('Permit2 transaction timed out or failed to get receipt');

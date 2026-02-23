@@ -5,6 +5,49 @@ import fse from 'fs-extra';
 import { ConfigManagerV2 } from './config-manager-v2';
 import { logger } from './logger';
 
+// RPC methods that must be routed to the Fireblocks EIP-1193 provider for signing
+const FIREBLOCKS_METHODS = new Set([
+  'eth_sendTransaction',
+  'eth_accounts',
+  'eth_requestAccounts',
+  'personal_sign',
+  'eth_sign',
+  'eth_signTypedData',
+  'eth_signTypedData_v1',
+  'eth_signTypedData_v3',
+  'eth_signTypedData_v4',
+]);
+
+/**
+ * Hybrid provider that routes signing-related RPC methods to the Fireblocks
+ * EIP-1193 provider and everything else through a standard JSON-RPC connection.
+ *
+ * Problem: FireblocksWeb3Provider extends web3's HttpProvider. Any unhandled
+ * RPC method (eth_blockNumber, eth_getTransactionCount, eth_gasPrice, etc.)
+ * falls through to HttpProvider which uses cross-fetch — an HTTP stack that
+ * can fail with "Invalid JSON RPC response: {}" on certain RPC endpoints.
+ *
+ * Solution: Only route signing methods through Fireblocks. All read/query
+ * methods go through ethers.js StaticJsonRpcProvider which uses its own
+ * reliable HTTP stack.
+ */
+class FireblocksHybridProvider extends providers.StaticJsonRpcProvider {
+  private eip1193Provider: FireblocksWeb3Provider;
+
+  constructor(rpcUrl: string, chainId: number, eip1193Provider: FireblocksWeb3Provider) {
+    super(rpcUrl, chainId);
+    this.eip1193Provider = eip1193Provider;
+  }
+
+  async send(method: string, params: Array<any>): Promise<any> {
+    if (FIREBLOCKS_METHODS.has(method)) {
+      logger.info(`Fireblocks hybrid provider routing ${method} to Fireblocks EIP-1193`);
+      return this.eip1193Provider.request({ method, params });
+    }
+    return super.send(method, params);
+  }
+}
+
 const MAX_VAULT_ACCOUNT_ID = 2147483647; // 2^31 - 1
 
 export interface FireblocksConfig {
@@ -12,6 +55,7 @@ export interface FireblocksConfig {
   privateKeyPath: string;
   apiBaseUrl: string;
   pollingInterval: number;
+  transactionTimeoutMs: number;
 }
 
 // Module-level PEM key cache shared across EVM and Solana services
@@ -28,6 +72,7 @@ export function loadFireblocksConfig(): FireblocksConfig {
     privateKeyPath: configManager.get('fireblocks.privateKeyPath') || './conf/fireblocks/fireblocks-secret.pem',
     apiBaseUrl: configManager.get('fireblocks.apiBaseUrl') || 'https://api.fireblocks.io',
     pollingInterval: configManager.get('fireblocks.pollingInterval') || 1000,
+    transactionTimeoutMs: configManager.get('fireblocks.transactionTimeoutMs') || 120000,
   };
 }
 
@@ -91,7 +136,7 @@ export function resetPemKeyCache(): void {
 
 interface CachedProvider {
   eip1193Provider: FireblocksWeb3Provider;
-  web3Provider: providers.Web3Provider;
+  hybridProvider: FireblocksHybridProvider;
 }
 
 /**
@@ -156,28 +201,41 @@ export class FireblocksService {
 
     const eip1193Provider = new FireblocksWeb3Provider(providerConfig as any);
 
-    const web3Provider = new providers.Web3Provider(eip1193Provider);
+    // Wait for the provider to fully initialize (populate accounts, asset IDs, whitelisted addresses)
+    // Without this, eth_sendTransaction can fail with empty responses
+    // Note: initialized() is private in TypeScript types but exists at runtime
+    await (eip1193Provider as any).initialized();
+    logger.info(`Fireblocks EIP-1193 provider initialized for chainId=${chainId}, vaultAccountId=${vaultAccountId}`);
 
-    const entry: CachedProvider = { eip1193Provider, web3Provider };
+    // Use hybrid provider: signing goes through Fireblocks, reads go through standard RPC.
+    // This avoids the broken web3 HttpProvider (cross-fetch) that causes
+    // "Invalid JSON RPC response: {}" for non-signing RPC calls.
+    if (!rpcUrl) {
+      throw new Error('rpcUrl is required for Fireblocks hybrid provider');
+    }
+    const hybridProvider = new FireblocksHybridProvider(rpcUrl, chainId, eip1193Provider);
+
+    const entry: CachedProvider = { eip1193Provider, hybridProvider };
     this.providerCache.set(cacheKey, entry);
 
-    logger.info(`Fireblocks Web3 Provider created for chainId=${chainId}, vaultAccountId=${vaultAccountId}`);
+    logger.info(`Fireblocks hybrid provider created for chainId=${chainId}, vaultAccountId=${vaultAccountId}`);
     return entry;
   }
 
   /**
    * Get an ethers.js Signer for the given vault account and chain.
+   * rpcUrl is required — the hybrid provider needs it for non-signing RPC calls.
    */
-  public async getSigner(vaultAccountId: number, chainId: number, rpcUrl?: string): Promise<Signer> {
+  public async getSigner(vaultAccountId: number, chainId: number, rpcUrl: string): Promise<Signer> {
     validateVaultAccountId(vaultAccountId);
-    const { web3Provider } = await this.getOrCreateProvider(vaultAccountId, chainId, rpcUrl);
-    return web3Provider.getSigner();
+    const { hybridProvider } = await this.getOrCreateProvider(vaultAccountId, chainId, rpcUrl);
+    return hybridProvider.getSigner();
   }
 
   /**
    * Get the address for a vault account on a specific chain.
    */
-  public async getAddress(vaultAccountId: number, chainId: number, rpcUrl?: string): Promise<string> {
+  public async getAddress(vaultAccountId: number, chainId: number, rpcUrl: string): Promise<string> {
     const signer = await this.getSigner(vaultAccountId, chainId, rpcUrl);
     return signer.getAddress();
   }

@@ -159,6 +159,12 @@ export async function executeAmmSwap(
 
       // Wait for confirmation with timeout
       receipt = await ethereum.handleTransactionExecution(txResponse);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${txResponse.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     } else {
       // Regular wallet flow
       let wallet;
@@ -172,7 +178,7 @@ export async function executeAmmSwap(
       const routerContract = new Contract(routerAddress, IPancakeswapV2Router02ABI.abi, wallet);
 
       // Get gas options using estimateGasPrice
-      const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_SWAP_GAS_LIMIT);
+      const gasOptions = await ethereum.prepareGasOptions(undefined, AMM_SWAP_GAS_LIMIT, walletAddress);
       const txOptions: any = { ...gasOptions };
 
       logger.info(`Using gas options: ${JSON.stringify(txOptions)}`);
@@ -215,7 +221,13 @@ export async function executeAmmSwap(
       logger.info(`Transaction sent: ${tx.hash}`);
 
       // Wait for transaction confirmation
-      receipt = await ethereum.handleTransactionExecution(tx);
+      receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${tx.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     }
 
     // Check if the transaction was successful

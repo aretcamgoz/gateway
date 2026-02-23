@@ -1,4 +1,4 @@
-import { ethers } from 'ethers';
+import { BigNumber, ethers, utils } from 'ethers';
 import { FastifyPluginAsync, FastifyInstance } from 'fastify';
 
 import { PollRequestType, PollResponseType, PollResponseSchema } from '../../../schemas/chain-schema';
@@ -7,8 +7,13 @@ import { logger } from '../../../services/logger';
 import { Ethereum } from '../ethereum';
 import { EthereumPollRequest } from '../schemas';
 
-// Helper function for transaction response formatting
+// ERC-20 Transfer event topic0
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
+// Minimal ERC-20 ABI for decimals() call
+const ERC20_DECIMALS_ABI = ['function decimals() view returns (uint8)'];
+
+// Helper function for transaction response formatting
 const toEthereumTransactionResponse = (response: ethers.providers.TransactionResponse | null) => {
   if (response) {
     let gasPrice = null;
@@ -25,6 +30,103 @@ const toEthereumTransactionResponse = (response: ethers.providers.TransactionRes
 
   return null;
 };
+
+/**
+ * Extract address from a 32-byte padded topic (remove leading 0x000...0 padding).
+ */
+function addressFromTopic(topic: string): string {
+  return utils.getAddress('0x' + topic.slice(26));
+}
+
+/**
+ * Fetch ERC-20 decimals for a token address. Returns 18 as fallback.
+ */
+async function getTokenDecimals(provider: ethers.providers.Provider, tokenAddress: string): Promise<number> {
+  try {
+    const contract = new ethers.Contract(tokenAddress, ERC20_DECIMALS_ABI, provider);
+    return await contract.decimals();
+  } catch {
+    logger.warn(`Failed to fetch decimals for ${tokenAddress}, defaulting to 18`);
+    return 18;
+  }
+}
+
+/**
+ * Parse ERC-20 Transfer events from receipt logs and compute amountIn/amountOut
+ * relative to the wallet address.
+ */
+async function parseTransferAmounts(
+  provider: ethers.providers.Provider,
+  logs: ethers.providers.Log[],
+  walletAddress: string,
+): Promise<{
+  tokenIn: string | undefined;
+  tokenOut: string | undefined;
+  amountIn: string | undefined;
+  amountOut: string | undefined;
+}> {
+  const wallet = walletAddress.toLowerCase();
+
+  // Accumulate raw amounts per token per direction
+  const outByToken = new Map<string, BigNumber>(); // wallet → other
+  const inByToken = new Map<string, BigNumber>(); // other → wallet
+
+  for (const log of logs) {
+    if (log.topics.length < 3 || log.topics[0] !== TRANSFER_TOPIC) continue;
+
+    const from = addressFromTopic(log.topics[1]).toLowerCase();
+    const to = addressFromTopic(log.topics[2]).toLowerCase();
+    const amount = BigNumber.from(log.data);
+    const token = log.address.toLowerCase();
+
+    if (from === wallet) {
+      outByToken.set(token, (outByToken.get(token) || BigNumber.from(0)).add(amount));
+    }
+    if (to === wallet) {
+      inByToken.set(token, (inByToken.get(token) || BigNumber.from(0)).add(amount));
+    }
+  }
+
+  // Pick the primary token for each direction (largest raw amount if multiple)
+  let tokenIn: string | undefined;
+  let rawIn = BigNumber.from(0);
+  for (const [token, amount] of outByToken) {
+    if (amount.gt(rawIn)) {
+      rawIn = amount;
+      tokenIn = token;
+    }
+  }
+
+  let tokenOut: string | undefined;
+  let rawOut = BigNumber.from(0);
+  for (const [token, amount] of inByToken) {
+    if (amount.gt(rawOut)) {
+      rawOut = amount;
+      tokenOut = token;
+    }
+  }
+
+  // Convert to human-readable with decimals
+  let amountIn: string | undefined;
+  let amountOut: string | undefined;
+
+  if (tokenIn && rawIn.gt(0)) {
+    const decimals = await getTokenDecimals(provider, tokenIn);
+    amountIn = utils.formatUnits(rawIn, decimals);
+  }
+
+  if (tokenOut && rawOut.gt(0)) {
+    const decimals = await getTokenDecimals(provider, tokenOut);
+    amountOut = utils.formatUnits(rawOut, decimals);
+  }
+
+  return {
+    tokenIn: tokenIn ? utils.getAddress(tokenIn) : undefined,
+    tokenOut: tokenOut ? utils.getAddress(tokenOut) : undefined,
+    amountIn,
+    amountOut,
+  };
+}
 
 export async function pollEthereumTransaction(
   fastify: FastifyInstance,
@@ -59,6 +161,15 @@ export async function pollEthereumTransaction(
       }
     }
 
+    // Fields populated when txStatus = 1 (confirmed)
+    let fee: number | null = null;
+    let gasUsed: number | undefined;
+    let effectiveGasPrice: string | undefined;
+    let tokenIn: string | undefined;
+    let tokenOut: string | undefined;
+    let amountIn: string | undefined;
+    let amountOut: string | undefined;
+
     if (txData) {
       txReceipt = await ethereum.getTransactionReceipt(signature);
       if (txReceipt === null) {
@@ -88,6 +199,31 @@ export async function pollEthereumTransaction(
         txBlock = txReceipt.blockNumber;
         txStatus = typeof txReceipt.status === 'number' ? 1 : -1;
 
+        // Extract gas and fee data from receipt
+        if (txReceipt.gasUsed) {
+          gasUsed = txReceipt.gasUsed.toNumber();
+        }
+        if (txReceipt.effectiveGasPrice) {
+          effectiveGasPrice = txReceipt.effectiveGasPrice.toString();
+        }
+        if (txReceipt.gasUsed && txReceipt.effectiveGasPrice) {
+          const feeWei = txReceipt.gasUsed.mul(txReceipt.effectiveGasPrice);
+          fee = parseFloat(utils.formatEther(feeWei));
+        }
+
+        // Parse ERC-20 Transfer events for amountIn/amountOut
+        if (txStatus === 1 && txData.from && txReceipt.logs.length > 0) {
+          try {
+            const transfers = await parseTransferAmounts(ethereum.provider, txReceipt.logs, txData.from);
+            tokenIn = transfers.tokenIn;
+            tokenOut = transfers.tokenOut;
+            amountIn = transfers.amountIn;
+            amountOut = transfers.amountOut;
+          } catch (err) {
+            logger.warn(`Failed to parse transfer amounts for ${signature}: ${err.message}`);
+          }
+        }
+
         // decode logs
         if (connector) {
           try {
@@ -110,7 +246,13 @@ export async function pollEthereumTransaction(
       txBlock,
       txStatus,
       txData: toEthereumTransactionResponse(txData),
-      fee: null, // Optional field
+      fee,
+      gasUsed,
+      effectiveGasPrice,
+      tokenIn,
+      tokenOut,
+      amountIn,
+      amountOut,
     };
   } catch (error) {
     if (error.statusCode) {

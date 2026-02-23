@@ -190,6 +190,12 @@ export async function executeClmmSwap(
 
       // Wait for confirmation with timeout
       receipt = await ethereum.handleTransactionExecution(txResponse);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${txResponse.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     } else {
       // Regular wallet flow
       let wallet;
@@ -203,7 +209,7 @@ export async function executeClmmSwap(
       const routerContract = new Contract(routerAddress, ISwapRouter02ABI, wallet);
 
       // Use Ethereum's gas options
-      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
+      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT, walletAddress);
 
       let tx;
       if (side === 'SELL') {
@@ -252,7 +258,13 @@ export async function executeClmmSwap(
       logger.info(`Transaction sent: ${tx.hash}`);
 
       // Wait for transaction confirmation
-      receipt = await ethereum.handleTransactionExecution(tx);
+      receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${tx.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     }
 
     // Check if the transaction was successful
