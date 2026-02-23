@@ -22,6 +22,7 @@ import { meteoraRoutes } from './connectors/meteora/meteora.routes';
 import { orcaRoutes } from './connectors/orca/orca.routes';
 import { pancakeswapRoutes } from './connectors/pancakeswap/pancakeswap.routes';
 import { pancakeswapSolRoutes } from './connectors/pancakeswap-sol/pancakeswap-sol.routes';
+import { pumpSwapRoutes } from './connectors/pumpswap/pumpswap.routes';
 import { raydiumRoutes } from './connectors/raydium/raydium.routes';
 import { uniswapRoutes } from './connectors/uniswap/uniswap.routes';
 import { getHttpsOptions } from './https';
@@ -90,6 +91,10 @@ const swaggerOptions = {
       {
         name: '/connector/orca',
         description: 'Orca connector endpoints',
+      },
+      {
+        name: '/connector/pumpswap',
+        description: 'PumpSwap connector endpoints',
       },
       {
         name: '/connector/raydium',
@@ -253,6 +258,9 @@ const configureGatewayServer = () => {
 
     // // Orca routes
     app.register(orcaRoutes.clmm, { prefix: '/connectors/orca/clmm' });
+
+    // PumpSwap routes
+    app.register(pumpSwapRoutes.amm, { prefix: '/connectors/pumpswap/amm' });
 
     // Raydium routes
     app.register(raydiumRoutes.amm, { prefix: '/connectors/raydium/amm' });

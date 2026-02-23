@@ -43,6 +43,7 @@ const DEX_CONNECTOR_MAPPING: Record<string, DexConnectorInfo> = {
   'raydium-clmm': { connector: 'raydium', type: 'clmm' },
   meteora: { connector: 'meteora', type: 'clmm' },
   'meteora-dlmm': { connector: 'meteora', type: 'clmm' },
+  pumpswap: { connector: 'pumpswap', type: 'amm' },
   'pancakeswap-v3-solana': { connector: 'pancakeswap-sol', type: 'clmm' },
   orca: { connector: 'orca', type: 'clmm' },
 

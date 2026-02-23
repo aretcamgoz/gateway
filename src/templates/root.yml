@@ -88,6 +88,10 @@ configurations:
     configurationPath: connectors/pancakeswap.yml
     schemaPath: pancakeswap-schema.json
 
+  $namespace pumpswap:
+    configurationPath: connectors/pumpswap.yml
+    schemaPath: pumpswap-schema.json
+
   $namespace pancakeswap-sol:
     configurationPath: connectors/pancakeswap-sol.yml
     schemaPath: pancakeswap-sol-schema.json

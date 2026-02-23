@@ -1,0 +1,3 @@
+# Global settings for PumpSwap
+# Default slippage percentage for swaps (e.g., 2 = 2%)
+slippagePct: 2
