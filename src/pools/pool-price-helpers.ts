@@ -75,10 +75,13 @@ async function fetchSolanaPoolPrice(connector: string, pool: Pool): Promise<Pric
       throw new Error(`Connector ${connector} does not support CLMM pool info`);
     }
   } else {
-    if (!instance.getAmmPoolInfo) {
+    if (instance.getAmmPoolInfo) {
+      poolInfo = await instance.getAmmPoolInfo(pool.address);
+    } else if (instance.getPoolInfo) {
+      poolInfo = await instance.getPoolInfo(pool.address);
+    } else {
       throw new Error(`Connector ${connector} does not support AMM pool info`);
     }
-    poolInfo = await instance.getAmmPoolInfo(pool.address);
   }
 
   if (!poolInfo) {
