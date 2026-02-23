@@ -12,6 +12,7 @@ export interface PoolPrice {
   baseSymbol: string;
   quoteSymbol: string;
   price: number;
+  priceChange24h?: string;
   baseTokenAmount: number;
   quoteTokenAmount: number;
   timestamp: number;

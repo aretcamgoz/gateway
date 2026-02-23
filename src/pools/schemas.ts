@@ -131,6 +131,9 @@ export const PoolGeckoDataSchema = Type.Object({
   priceUsd: Type.String({
     description: 'Base token price in USD',
   }),
+  priceChange24h: Type.String({
+    description: '24-hour price change percentage',
+  }),
   buys24h: Type.Number({
     description: 'Number of buy transactions in 24h',
   }),
@@ -252,6 +255,11 @@ export const PoolPriceItemSchema = Type.Object({
   baseSymbol: Type.String(),
   quoteSymbol: Type.String(),
   price: Type.Number(),
+  priceChange24h: Type.Optional(
+    Type.String({
+      description: '24-hour price change percentage from GeckoTerminal',
+    }),
+  ),
   baseTokenAmount: Type.Number(),
   quoteTokenAmount: Type.Number(),
   timestamp: Type.Number({ description: 'Unix timestamp (ms) when price was fetched' }),

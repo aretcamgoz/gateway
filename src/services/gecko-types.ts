@@ -15,6 +15,7 @@ export interface GeckoRawPoolData {
   liquidityUsd: string;
   priceNative: string;
   priceUsd: string;
+  priceChange24h: string;
   txns24h: {
     buys: number;
     sells: number;
@@ -48,6 +49,7 @@ export function toPoolGeckoData(rawData: GeckoRawPoolData, apr?: number): PoolGe
     liquidityUsd: rawData.liquidityUsd,
     priceNative: rawData.priceNative,
     priceUsd: rawData.priceUsd,
+    priceChange24h: rawData.priceChange24h,
     buys24h: rawData.txns24h?.buys || 0,
     sells24h: rawData.txns24h?.sells || 0,
     ...(apr !== undefined && { apr }),
@@ -84,6 +86,7 @@ export function extractRawPoolData(topPoolInfo: {
   liquidityUsd: string;
   priceNative: string;
   priceUsd: string;
+  priceChange24h: string;
   txns24h: { buys: number; sells: number };
 }): GeckoRawPoolData {
   return {
@@ -91,6 +94,7 @@ export function extractRawPoolData(topPoolInfo: {
     liquidityUsd: topPoolInfo.liquidityUsd,
     priceNative: topPoolInfo.priceNative,
     priceUsd: topPoolInfo.priceUsd,
+    priceChange24h: topPoolInfo.priceChange24h,
     txns24h: topPoolInfo.txns24h,
   };
 }

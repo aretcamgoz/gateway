@@ -719,6 +719,50 @@ export class CoinGeckoService {
   }
 
   /**
+   * Batch fetch price change data for multiple pool addresses on the same network.
+   * Uses GeckoTerminal multi-pool endpoint (max 30 addresses per request).
+   * Returns a map of poolAddress (lowercase) -> priceChange24h string.
+   */
+  public async getMultiPoolPriceChanges(chainNetwork: string, poolAddresses: string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+
+    if (poolAddresses.length === 0) {
+      return result;
+    }
+
+    try {
+      const geckoNetwork = this.mapNetworkId(chainNetwork);
+
+      // GeckoTerminal multi endpoint supports up to 30 addresses per request
+      const batchSize = 30;
+      for (let i = 0; i < poolAddresses.length; i += batchSize) {
+        const batch = poolAddresses.slice(i, i + batchSize);
+        const addressList = batch.join(',');
+        const endpoint = `/networks/${geckoNetwork}/pools/multi/${addressList}`;
+
+        try {
+          const response = await this.client.get<{ data: GeckoTerminalPool[] }>(endpoint);
+
+          if (response.data?.data) {
+            for (const pool of response.data.data) {
+              const priceChange = pool.attributes.price_change_percentage?.h24;
+              if (priceChange !== undefined && priceChange !== null) {
+                result.set(pool.attributes.address.toLowerCase(), priceChange);
+              }
+            }
+          }
+        } catch (batchError: any) {
+          logger.debug(`Failed to fetch multi-pool data for batch on ${chainNetwork}: ${batchError.message}`);
+        }
+      }
+    } catch (error: any) {
+      logger.debug(`Failed to fetch multi-pool price changes for ${chainNetwork}: ${error.message}`);
+    }
+
+    return result;
+  }
+
+  /**
    * Get list of supported networks
    */
   public getSupportedNetworks(): string[] {

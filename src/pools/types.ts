@@ -9,6 +9,7 @@ export interface PoolGeckoData {
   liquidityUsd: string;
   priceNative: string;
   priceUsd: string;
+  priceChange24h: string; // 24-hour price change percentage
   buys24h: number;
   sells24h: number;
   apr?: number; // Annualized percentage rate: (volume * feePct / liquidity) * 365
