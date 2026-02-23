@@ -20,6 +20,7 @@ export interface EthereumChainConfig {
   defaultWallet: string;
   rpcProvider: string;
   etherscanAPIKey?: string;
+  useWebSocket?: boolean;
 }
 
 // Export available networks
@@ -42,10 +43,15 @@ export function getEthereumNetworkConfig(network: string): EthereumNetworkConfig
 }
 
 export function getEthereumChainConfig(): EthereumChainConfig {
+  const rpcProvider = ConfigManagerV2.getInstance().get('ethereum.rpcProvider') || 'url';
+  const useWebSocketConfig = ConfigManagerV2.getInstance().get('ethereum.useWebSocket');
+
   return {
     defaultNetwork: ConfigManagerV2.getInstance().get('ethereum.defaultNetwork'),
     defaultWallet: ConfigManagerV2.getInstance().get('ethereum.defaultWallet'),
-    rpcProvider: ConfigManagerV2.getInstance().get('ethereum.rpcProvider') || 'url',
+    rpcProvider,
     etherscanAPIKey: ConfigManagerV2.getInstance().get('apiKeys.etherscan'),
+    // Default to true when rpcProvider is 'infura', false otherwise
+    useWebSocket: useWebSocketConfig !== undefined ? useWebSocketConfig : rpcProvider === 'infura',
   };
 }

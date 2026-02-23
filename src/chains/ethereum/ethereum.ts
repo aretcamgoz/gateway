@@ -61,6 +61,7 @@ export class Ethereum {
   private static GAS_PRICE_CACHE_MS = 10000; // 10 second cache
   private _transactionExecutionTimeoutMs: number;
   private _fireblocksTransactionTimeoutMs: number;
+  private _useWebSocket: boolean;
 
   // For backward compatibility
   public get chain(): string {
@@ -95,6 +96,9 @@ export class Ethereum {
         logger.warn(`Failed to initialize Etherscan service: ${error.message}`);
       }
     }
+
+    // WebSocket config (default: true when rpcProvider is infura)
+    this._useWebSocket = chainConfig.useWebSocket !== false;
 
     // Get rpcProvider from chain config
     const rpcProvider = chainConfig.rpcProvider || 'url';
@@ -475,6 +479,7 @@ export class Ethereum {
       });
 
       logger.info(`✅ Infura API key configured (length: ${providerConfig.apiKey.length} chars)`);
+      logger.info(`Infura WebSocket: ${this._useWebSocket ? 'enabled (on-demand)' : 'disabled'} for ${this.network}`);
 
       // Use Infura provider
       this.provider = this.infuraService.getProvider() as providers.StaticJsonRpcProvider;
@@ -856,6 +861,9 @@ export class Ethereum {
    * Close the Ethereum connector and clean up resources
    */
   public async close() {
+    if (this.infuraService) {
+      this.infuraService.disconnect();
+    }
     if (this.network in Ethereum._instances) {
       delete Ethereum._instances[this.network];
     }
@@ -1021,9 +1029,34 @@ export class Ethereum {
     tx: TransactionResponse,
     timeoutMs: number,
   ): Promise<providers.TransactionReceipt | null> {
+    // Try WebSocket monitoring first if available and enabled
+    if (this._useWebSocket && this.infuraService?.supportsTransactionMonitoring()) {
+      try {
+        logger.info(`Using WebSocket monitoring for transaction ${tx.hash}`);
+        const result = await this.infuraService.monitorTransaction(tx.hash, timeoutMs);
+
+        if (result.confirmed && result.txData) {
+          logger.info(`Transaction ${tx.hash} confirmed via WebSocket in block ${result.txData.blockNumber}`);
+          return result.txData as providers.TransactionReceipt;
+        }
+
+        if (!result.confirmed && result.txData) {
+          // Transaction mined but failed (status: 0)
+          logger.info(`Transaction ${tx.hash} failed on-chain (via WebSocket)`);
+          return result.txData as providers.TransactionReceipt;
+        }
+
+        // Timeout: confirmed === false, no txData
+        logger.warn(`Transaction ${tx.hash} still pending after ${timeoutMs}ms (WebSocket)`);
+        return null;
+      } catch (wsError: any) {
+        logger.warn(`WebSocket monitoring failed for ${tx.hash}: ${wsError.message}, falling back to HTTP polling`);
+      }
+    }
+
+    // Fallback: HTTP polling via tx.wait(1)
     return await Promise.race([
       tx.wait(1).then((receipt) => {
-        // Transaction confirmed (status: 1) or failed/reverted (status: 0)
         logger.info(
           `Transaction ${tx.hash} ${receipt.status === 1 ? 'confirmed' : 'failed'} in block ${receipt.blockNumber}`,
         );
@@ -1031,10 +1064,6 @@ export class Ethereum {
       }),
       new Promise<null>((resolve) =>
         setTimeout(() => {
-          // Timeout reached, transaction is still pending
-          // Return null to indicate pending - the caller should check for null
-          // Note: Do NOT return a fake receipt with status: 0, because in Ethereum
-          // receipt.status === 0 means "reverted/failed", not "pending"
           logger.warn(`Transaction ${tx.hash} is still pending after ${timeoutMs}ms timeout`);
           resolve(null);
         }, timeoutMs),

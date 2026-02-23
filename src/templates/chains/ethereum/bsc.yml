@@ -2,7 +2,6 @@ chainID: 56
 geckoId: bsc
 nodeURL: https://binance.llamarpc.com
 nativeCurrencySymbol: BNB
-rpcProvider: infura
 transactionExecutionTimeoutMs: 10000 # Timeout for waiting for transaction execution (in milliseconds)
 swapProvider: pancakeswap/router
 

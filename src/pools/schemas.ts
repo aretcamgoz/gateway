@@ -207,3 +207,66 @@ export type FindPoolsQuery = typeof FindPoolsQuerySchema.static;
 export const FindPoolsResponseSchema = Type.Array(PoolInfoSchema);
 
 export type FindPoolsResponse = typeof FindPoolsResponseSchema.static;
+
+// ========================================
+// Pool Prices (batch price fetching)
+// ========================================
+
+export const PoolPricesRequestSchema = Type.Object({
+  connector: Type.Optional(
+    Type.String({
+      description: 'Filter by connector (raydium, meteora, uniswap, etc)',
+      examples: ['raydium', 'meteora', 'uniswap'],
+    }),
+  ),
+  network: Type.Optional(
+    Type.String({
+      description: 'Filter by network (mainnet, mainnet-beta, etc)',
+      examples: ['mainnet', 'mainnet-beta', 'base'],
+    }),
+  ),
+  type: Type.Optional(
+    Type.String({
+      description: 'Filter by pool type',
+      examples: ['clmm', 'amm'],
+      enum: ['clmm', 'amm'],
+    }),
+  ),
+  maxAge: Type.Optional(
+    Type.Number({
+      description: 'Max cache age in milliseconds (default: 5000)',
+      minimum: 0,
+      maximum: 60000,
+      default: 5000,
+    }),
+  ),
+});
+
+export type PoolPricesRequest = typeof PoolPricesRequestSchema.static;
+
+export const PoolPriceItemSchema = Type.Object({
+  address: Type.String(),
+  connector: Type.String(),
+  network: Type.String(),
+  type: Type.String({ enum: ['amm', 'clmm'] }),
+  baseSymbol: Type.String(),
+  quoteSymbol: Type.String(),
+  price: Type.Number(),
+  baseTokenAmount: Type.Number(),
+  quoteTokenAmount: Type.Number(),
+  timestamp: Type.Number({ description: 'Unix timestamp (ms) when price was fetched' }),
+});
+
+export const PoolPriceErrorSchema = Type.Object({
+  address: Type.String(),
+  connector: Type.String(),
+  error: Type.String(),
+});
+
+export const PoolPricesResponseSchema = Type.Object({
+  prices: Type.Array(PoolPriceItemSchema),
+  errors: Type.Array(PoolPriceErrorSchema),
+  cached: Type.Number({ description: 'Number of prices served from cache' }),
+  fetched: Type.Number({ description: 'Number of prices freshly fetched' }),
+  totalMs: Type.Number({ description: 'Total time taken in milliseconds' }),
+});
