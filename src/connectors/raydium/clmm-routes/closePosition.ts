@@ -22,7 +22,7 @@ export async function closePosition(
     const raydium = await Raydium.getInstance(network);
 
     // Prepare wallet and check if it's hardware
-    const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+    const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
     const position = await raydium.getClmmPosition(positionAddress);
 
@@ -101,7 +101,7 @@ export async function closePosition(
     const signedTransaction = (await raydium.signTransaction(
       result.transaction,
       walletAddress,
-      isHardwareWallet,
+      isExternalSigner,
       wallet,
     )) as VersionedTransaction;
 

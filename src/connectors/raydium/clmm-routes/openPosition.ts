@@ -29,7 +29,7 @@ export async function openPosition(
   const raydium = await Raydium.getInstance(network);
 
   // Prepare wallet and check if it's hardware
-  const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+  const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
   const poolResponse = await raydium.getClmmPoolfromAPI(poolAddress);
   if (!poolResponse) {
@@ -102,7 +102,7 @@ export async function openPosition(
   const transaction = (await raydium.signTransaction(
     txn,
     walletAddress,
-    isHardwareWallet,
+    isExternalSigner,
     wallet,
   )) as VersionedTransaction;
   await solana.simulateWithErrorHandling(transaction);

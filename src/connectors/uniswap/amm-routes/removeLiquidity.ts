@@ -6,6 +6,7 @@ import { FastifyPluginAsync } from 'fastify';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { RemoveLiquidityResponseType, RemoveLiquidityResponse } from '../../../schemas/amm-schema';
+import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
 import { UniswapAmmRemoveLiquidityRequest } from '../schemas';
 import { Uniswap } from '../uniswap';
@@ -87,7 +88,7 @@ export const removeLiquidityRoute: FastifyPluginAsync = async (fastify) => {
         }
 
         // Get the wallet
-        const wallet = await ethereum.getWallet(walletAddress);
+        const wallet = await ethereum.getSignerForAddress(walletAddress);
         if (!wallet) {
           throw fastify.httpErrors.badRequest('Wallet not found');
         }
@@ -149,7 +150,11 @@ export const removeLiquidityRoute: FastifyPluginAsync = async (fastify) => {
         // Prepare gas options
         // Convert gasPrice from wei to gwei if provided
         const gasPriceGwei = gasPrice ? parseFloat(utils.formatUnits(gasPrice, 'gwei')) : undefined;
-        const gasOptions = await ethereum.prepareGasOptions(gasPriceGwei, maxGas || AMM_REMOVE_LIQUIDITY_GAS_LIMIT);
+        const gasOptions = await ethereum.prepareGasOptions(
+          gasPriceGwei,
+          maxGas || AMM_REMOVE_LIQUIDITY_GAS_LIMIT,
+          walletAddress,
+        );
 
         // Check if one of the tokens is WETH
         if (baseTokenObj.symbol === 'WETH') {
@@ -189,7 +194,13 @@ export const removeLiquidityRoute: FastifyPluginAsync = async (fastify) => {
         }
 
         // Wait for transaction confirmation
-        const receipt = await ethereum.handleTransactionExecution(tx);
+        const receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+        if (!receipt) {
+          throw httpErrors.gatewayTimeout(
+            `Transaction ${tx.hash} is still pending after timeout. Check status manually.`,
+          );
+        }
 
         // Format amounts for response
         const baseTokenAmountRemoved = formatTokenAmount(expectedBaseTokenAmount.toString(), baseTokenObj.decimals);

@@ -99,7 +99,7 @@ async function calculateLpAmountToRemove(
   poolAddress: string,
   percentageToRemove: number,
   walletAddress: string,
-  isHardwareWallet: boolean,
+  isExternalSigner: boolean,
 ): Promise<BN> {
   let lpMint: string;
 
@@ -111,7 +111,7 @@ async function calculateLpAmountToRemove(
   }
 
   // Get user's LP token account
-  const walletPublicKey = isHardwareWallet ? await solana.getPublicKey(walletAddress) : (wallet as any).publicKey;
+  const walletPublicKey = isExternalSigner ? await solana.getPublicKey(walletAddress) : (wallet as any).publicKey;
   const lpTokenAccounts = await solana.connection.getTokenAccountsByOwner(walletPublicKey, {
     mint: new PublicKey(lpMint),
   });
@@ -144,7 +144,7 @@ async function removeLiquidity(
   const raydium = await Raydium.getInstance(network);
 
   // Prepare wallet and check if it's hardware
-  const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+  const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
   const ammPoolInfo = await raydium.getAmmPoolInfo(poolAddress);
   const [poolInfo, poolKeys] = await raydium.getPoolfromAPI(poolAddress);
@@ -162,7 +162,7 @@ async function removeLiquidity(
     poolAddress,
     percentageToRemove,
     walletAddress,
-    isHardwareWallet,
+    isExternalSigner,
   );
 
   logger.info(`Removing ${percentageToRemove.toFixed(4)}% liquidity from pool ${poolAddress}...`);
@@ -192,7 +192,7 @@ async function removeLiquidity(
     signedTransaction = (await raydium.signTransaction(
       transaction,
       walletAddress,
-      isHardwareWallet,
+      isExternalSigner,
       wallet,
     )) as VersionedTransaction;
   } else {
@@ -200,11 +200,11 @@ async function removeLiquidity(
     const { blockhash, lastValidBlockHeight } = await solana.connection.getLatestBlockhash();
     txAsTransaction.recentBlockhash = blockhash;
     txAsTransaction.lastValidBlockHeight = lastValidBlockHeight;
-    txAsTransaction.feePayer = isHardwareWallet ? await solana.getPublicKey(walletAddress) : (wallet as any).publicKey;
+    txAsTransaction.feePayer = isExternalSigner ? await solana.getPublicKey(walletAddress) : (wallet as any).publicKey;
     signedTransaction = (await raydium.signTransaction(
       txAsTransaction,
       walletAddress,
-      isHardwareWallet,
+      isExternalSigner,
       wallet,
     )) as Transaction;
   }

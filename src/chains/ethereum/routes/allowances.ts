@@ -27,11 +27,13 @@ export async function getEthereumAllowances(
     const ethereum = await Ethereum.getInstance(network);
     await ethereum.init();
 
-    // Check if this is a hardware wallet
+    // Check if this is a hardware or Fireblocks wallet (both use address-based queries)
     const isHardware = await ethereum.isHardwareWallet(address);
+    const isFireblocks = await ethereum.isFireblocksWallet(address);
+    const useAddressQuery = isHardware || isFireblocks;
     let wallet: ethers.Wallet | null = null;
 
-    if (!isHardware) {
+    if (!useAddressQuery) {
       wallet = await ethereum.getWallet(address);
     }
 
@@ -119,7 +121,7 @@ export async function getEthereumAllowances(
           try {
             // First check if token is approved to Permit2
             const tokenContract = ethereum.getContract(tokenInfoMap[symbol].address, ethereum.provider);
-            const tokenToPermit2Allowance = isHardware
+            const tokenToPermit2Allowance = useAddressQuery
               ? await ethereum.getERC20AllowanceByAddress(
                   tokenContract,
                   address,
@@ -179,7 +181,7 @@ export async function getEthereumAllowances(
         Object.keys(tokenInfoMap).map(async (symbol) => {
           const contract = ethereum.getContract(tokenInfoMap[symbol].address, ethereum.provider);
           approvals[symbol] = tokenValueToString(
-            isHardware
+            useAddressQuery
               ? await ethereum.getERC20AllowanceByAddress(
                   contract,
                   address,

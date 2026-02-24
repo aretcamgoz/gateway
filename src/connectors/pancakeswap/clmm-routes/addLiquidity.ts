@@ -32,7 +32,7 @@ export async function addLiquidity(
 
   const pancakeswap = await Pancakeswap.getInstance(network);
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
+  const wallet = await ethereum.getSignerForAddress(walletAddress);
   if (!wallet) {
     throw httpErrors.badRequest('Wallet not found');
   }
@@ -154,10 +154,14 @@ export async function addLiquidity(
     wallet,
   );
 
-  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_ADD_LIQUIDITY_GAS_LIMIT);
+  const txParams = await ethereum.prepareGasOptions(undefined, CLMM_ADD_LIQUIDITY_GAS_LIMIT, walletAddress);
   txParams.value = BigNumber.from(value.toString());
   const tx = await positionManagerWithSigner.multicall([calldata], txParams);
-  const receipt = await ethereum.handleTransactionExecution(tx);
+  const receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+  if (!receipt) {
+    throw httpErrors.gatewayTimeout(`Transaction ${tx.hash} is still pending after timeout. Check status manually.`);
+  }
 
   const gasFee = formatTokenAmount(receipt.gasUsed.mul(receipt.effectiveGasPrice).toString(), 18);
   const actualToken0Amount = formatTokenAmount(newPosition.mintAmounts.amount0.toString(), token0.decimals);

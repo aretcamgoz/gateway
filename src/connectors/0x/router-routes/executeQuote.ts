@@ -23,7 +23,7 @@ async function executeQuote(
   }
 
   const ethereum = await Ethereum.getInstance(network);
-  const wallet = await ethereum.getWallet(walletAddress);
+  const wallet = await ethereum.getSignerForAddress(walletAddress);
   const zeroX = await ZeroX.getInstance(network);
 
   logger.info(`Executing quote ${quoteId} on ${network}`);
@@ -61,7 +61,7 @@ async function executeQuote(
   };
 
   const txResponse = await wallet.sendTransaction(txData);
-  const txReceipt = await ethereum.handleTransactionExecution(txResponse);
+  const txReceipt = await ethereum.handleTransactionExecutionForAddress(txResponse, walletAddress);
 
   // Get token info for formatting amounts
   const sellTokenInfo = await ethereum.getToken(quote.sellTokenAddress);

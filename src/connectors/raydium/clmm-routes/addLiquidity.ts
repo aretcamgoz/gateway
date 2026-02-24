@@ -26,7 +26,7 @@ export async function addLiquidity(
   const raydium = await Raydium.getInstance(network);
 
   // Prepare wallet and check if it's hardware
-  const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+  const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
   const positionInfo = await raydium.getPositionInfo(positionAddress);
   const position = await raydium.getClmmPosition(positionAddress);
@@ -80,7 +80,7 @@ export async function addLiquidity(
   transaction = (await raydium.signTransaction(
     transaction,
     walletAddress,
-    isHardwareWallet,
+    isExternalSigner,
     wallet,
   )) as VersionedTransaction;
   await solana.simulateWithErrorHandling(transaction);

@@ -187,25 +187,42 @@ export async function approveEthereumToken(
           effectiveGasPrice: receipt.effectiveGasPrice,
         };
       } else {
-        // Regular wallet flow
-        let wallet: ethers.Wallet;
+        // Regular or Fireblocks wallet flow (both auto-sign via ethers Signer)
+        let signer: ethers.Signer;
         try {
-          wallet = await ethereum.getWallet(address);
+          signer = await ethereum.getSignerForAddress(address);
         } catch (err) {
-          logger.error(`Failed to load wallet: ${err.message}`);
-          throw fastify.httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
+          logger.error(`Failed to load signer: ${err.message}`);
+          throw fastify.httpErrors.internalServerError(`Failed to load wallet for address: ${address}`);
         }
 
-        // Instantiate a contract and pass in wallet, which act on behalf of that signer
-        const contract = ethereum.getContract(fullToken.address, wallet);
+        // Instantiate a contract and pass in signer, which acts on behalf of that account
+        const contract = ethereum.getContract(fullToken.address, signer);
 
         // Call approve function
-        const tx = await ethereum.approveERC20(contract, wallet, spenderAddress, amountBigNumber);
+        const tx = await ethereum.approveERC20(contract, signer, spenderAddress, amountBigNumber);
 
-        // Wait for the transaction to be mined with timeout (60 seconds for approvals)
-        const receipt = await ethereum.handleTransactionExecution(tx);
+        // Fireblocks wallets: return tx hash immediately without waiting for confirmation.
+        // User can poll /chains/ethereum/poll to check status.
+        if (await ethereum.isFireblocksWallet(address)) {
+          logger.info(`Fireblocks async approve: returning tx hash ${tx.hash} immediately (pending)`);
+          return {
+            signature: tx.hash,
+            status: 0,
+            data: {
+              tokenAddress: fullToken.address,
+              spender: isUniversalRouter ? universalRouterAddress || spenderAddress : spenderAddress,
+              amount: bigNumberWithDecimalToStr(amountBigNumber, fullToken.decimals),
+              nonce: tx.nonce,
+              fee: '0',
+            },
+          };
+        }
 
-        if (receipt.status === -1) {
+        // Non-Fireblocks: wait for the transaction to be mined
+        const receipt = await ethereum.handleTransactionExecutionForAddress(tx, address);
+
+        if (!receipt || receipt.status === -1) {
           throw new Error('Transaction timed out or failed to get receipt');
         }
 
@@ -304,15 +321,15 @@ export async function approveEthereumToken(
         }
       } else {
         // Regular wallet flow for Permit2 approve
-        const wallet = await ethereum.getWallet(address);
-        const permit2Contract = new ethers.Contract(PERMIT2_ADDRESS, permit2ApproveABI, wallet);
+        const signer = await ethereum.getSignerForAddress(address);
+        const permit2Contract = new ethers.Contract(PERMIT2_ADDRESS, permit2ApproveABI, signer);
 
         logger.info(
           `Calling Permit2.approve(${fullToken.address}, ${universalRouterAddress}, ${permit2Amount.toString()}, ${expiration})`,
         );
 
         // Prepare gas options for Permit2 approval transaction
-        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT);
+        const gasOptions = await ethereum.prepareGasOptions(undefined, APPROVE_GAS_LIMIT, address);
 
         const permit2Tx = await permit2Contract.approve(
           fullToken.address,
@@ -322,8 +339,24 @@ export async function approveEthereumToken(
           gasOptions,
         );
 
-        // Wait for confirmation with extended timeout
-        const permit2Receipt = await ethereum.handleTransactionExecution(permit2Tx);
+        // Fireblocks wallets: return Permit2 tx hash immediately
+        if (await ethereum.isFireblocksWallet(address)) {
+          logger.info(`Fireblocks async Permit2 approve: returning tx hash ${permit2Tx.hash} immediately (pending)`);
+          return {
+            signature: permit2Tx.hash,
+            status: 0,
+            data: {
+              tokenAddress: fullToken.address,
+              spender: universalRouterAddress || spenderAddress,
+              amount: bigNumberWithDecimalToStr(amountBigNumber, fullToken.decimals),
+              nonce: permit2Tx.nonce,
+              fee: '0',
+            },
+          };
+        }
+
+        // Non-Fireblocks: wait for confirmation
+        const permit2Receipt = await ethereum.handleTransactionExecutionForAddress(permit2Tx, address);
 
         if (!permit2Receipt || permit2Receipt.status === -1) {
           throw new Error('Permit2 transaction timed out or failed to get receipt');

@@ -42,6 +42,9 @@ ENV BUILD_DATE=${BUILD_DATE}
 ENV INSTALLATION_TYPE=docker
 ENV DEV=true
 
+# Install build tools for native addons (bigint-buffer)
+RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+
 # Install dependencies
 RUN pnpm install --frozen-lockfile
 

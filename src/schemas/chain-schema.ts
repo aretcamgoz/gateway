@@ -107,7 +107,19 @@ export const PollResponseSchema = Type.Object(
     signature: Type.String(),
     txBlock: Type.Union([Type.Number(), Type.Null()]),
     txStatus: Type.Number(),
-    fee: Type.Union([Type.Number(), Type.Null()]),
+    fee: Type.Union([Type.Number(), Type.Null()], {
+      description: 'Transaction fee in native token (e.g. ETH), calculated as gasUsed * effectiveGasPrice',
+    }),
+    gasUsed: Type.Optional(Type.Number({ description: 'Actual gas consumed by the transaction' })),
+    effectiveGasPrice: Type.Optional(Type.String({ description: 'Effective gas price in wei' })),
+    tokenIn: Type.Optional(Type.String({ description: 'Address of token transferred from wallet' })),
+    tokenOut: Type.Optional(Type.String({ description: 'Address of token transferred to wallet' })),
+    amountIn: Type.Optional(
+      Type.String({ description: 'Total amount of token transferred from wallet (decimal-adjusted)' }),
+    ),
+    amountOut: Type.Optional(
+      Type.String({ description: 'Total amount of token transferred to wallet (decimal-adjusted)' }),
+    ),
     tokenBalanceChanges: Type.Optional(
       Type.Record(Type.String(), Type.Number(), {
         description: 'Dictionary of token balance changes keyed by token input value (symbol or address)',

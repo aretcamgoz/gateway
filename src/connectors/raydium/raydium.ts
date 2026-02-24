@@ -392,37 +392,41 @@ export class Raydium {
   }
 
   /**
-   * Helper function to prepare wallet for transaction operations
-   * Returns the wallet/public key and whether it's a hardware wallet
+   * Helper function to prepare wallet for transaction operations.
+   * Returns the wallet/public key and whether it requires external signing
+   * (hardware wallet or Fireblocks).
    */
   public async prepareWallet(walletAddress: string): Promise<{
     wallet: Keypair | PublicKey;
-    isHardwareWallet: boolean;
+    isExternalSigner: boolean;
   }> {
     const isHardwareWallet = await this.solana.isHardwareWallet(walletAddress);
-    const wallet = isHardwareWallet
+    const isFireblocksWallet = await this.solana.isFireblocksWallet(walletAddress);
+    const isExternalSigner = isHardwareWallet || isFireblocksWallet;
+
+    const wallet = isExternalSigner
       ? await this.solana.getPublicKey(walletAddress)
       : await this.solana.getWallet(walletAddress);
 
     // Set the owner for SDK operations
     await this.setOwner(wallet);
 
-    return { wallet, isHardwareWallet };
+    return { wallet, isExternalSigner };
   }
 
   /**
-   * Helper function to sign transaction with hardware or regular wallet
+   * Helper function to sign transaction with hardware, Fireblocks, or regular wallet.
+   * Uses the unified signTransactionForAddress method for external signers.
    */
   public async signTransaction(
     transaction: VersionedTransaction | Transaction,
     walletAddress: string,
-    isHardwareWallet: boolean,
+    isExternalSigner: boolean,
     wallet: Keypair | PublicKey,
   ): Promise<VersionedTransaction | Transaction> {
-    if (isHardwareWallet) {
-      logger.info(`Hardware wallet detected for ${walletAddress}. Signing transaction with Ledger.`);
-      const ledger = new SolanaLedger();
-      return await ledger.signTransaction(walletAddress, transaction);
+    if (isExternalSigner) {
+      logger.info(`External signer detected for ${walletAddress}. Signing via signTransactionForAddress.`);
+      return await this.solana.signTransactionForAddress(walletAddress, transaction);
     } else {
       // Regular wallet - sign normally
       if (transaction instanceof VersionedTransaction) {

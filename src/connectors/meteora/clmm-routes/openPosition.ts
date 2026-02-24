@@ -52,7 +52,7 @@ export async function openPosition(
     throw httpErrors.badRequest(`Invalid wallet address: ${walletAddress}`);
   }
 
-  const wallet = await solana.getWallet(walletAddress);
+  const walletPubkey = new PublicKey(walletAddress);
   const newImbalancePosition = new Keypair();
 
   let dlmmPool;
@@ -124,7 +124,7 @@ export async function openPosition(
 
   const createPositionTx = await dlmmPool.initializePositionAndAddLiquidityByStrategy({
     positionPubKey: newImbalancePosition.publicKey,
-    user: wallet.publicKey,
+    user: walletPubkey,
     totalXAmount,
     totalYAmount,
     strategy: {
@@ -151,19 +151,19 @@ export async function openPosition(
   logger.info(`Transaction details: ${createPositionTx.instructions.length} instructions`);
 
   // Set the fee payer for simulation
-  createPositionTx.feePayer = wallet.publicKey;
+  createPositionTx.feePayer = walletPubkey;
 
   // Simulate with error handling (no signing needed for simulation)
   await solana.simulateWithErrorHandling(createPositionTx);
 
   logger.info('Transaction simulated successfully, sending to network...');
 
-  // Send and confirm the ORIGINAL unsigned transaction
-  // sendAndConfirmTransaction will handle the signing and auto-simulate for optimal compute units
-  const { signature, fee: txFee } = await solana.sendAndConfirmTransaction(createPositionTx, [
-    wallet,
-    newImbalancePosition,
-  ]);
+  // Partial-sign with the position keypair (non-wallet signer required by the program)
+  createPositionTx.partialSign(newImbalancePosition);
+
+  // Send and confirm the transaction
+  // signAndSend will handle wallet signing and auto-simulate for optimal compute units
+  const { signature, fee: txFee } = await solana.signAndSend(walletAddress, createPositionTx);
 
   // Get transaction data for confirmation
   const txData = await solana.connection.getTransaction(signature, {
@@ -174,7 +174,7 @@ export async function openPosition(
   const confirmed = txData !== null;
 
   if (confirmed && txData) {
-    const { balanceChanges } = await solana.extractBalanceChangesAndFee(signature, wallet.publicKey.toBase58(), [
+    const { balanceChanges } = await solana.extractBalanceChangesAndFee(signature, walletPubkey.toBase58(), [
       tokenX?.address || dlmmPool.tokenX.publicKey.toBase58(),
       tokenY?.address || dlmmPool.tokenY.publicKey.toBase58(),
     ]);

@@ -295,10 +295,14 @@ export async function getWallets(
       // Get hardware wallet addresses if requested
       const hardwareAddresses = showHardware ? await getHardwareWalletAddresses(chain) : [];
 
+      // Get Fireblocks wallet addresses
+      const fireblocksAddresses = await getFireblocksWalletAddresses(chain);
+
       responses.push({
         chain: safeChain,
         walletAddresses: safeWalletAddresses,
         hardwareWalletAddresses: hardwareAddresses.length > 0 ? hardwareAddresses : undefined,
+        fireblocksWalletAddresses: fireblocksAddresses.length > 0 ? fireblocksAddresses : undefined,
       });
     }
 
@@ -365,6 +369,69 @@ export async function isHardwareWallet(chain: string, address: string): Promise<
 export async function getHardwareWalletByAddress(chain: string, address: string): Promise<HardwareWalletData | null> {
   const wallets = await getHardwareWallets(chain);
   return wallets.find((w) => w.address === address) || null;
+}
+
+// Fireblocks wallet functions
+export interface FireblocksWalletData {
+  address: string;
+  vaultAccountId: number;
+  chainId: number;
+  assetId?: string;
+  addedAt: string;
+}
+
+export function getFireblocksWalletPath(chain: string): string {
+  const safeChain = sanitizePathComponent(chain.toLowerCase());
+  return `${walletPath}/${safeChain}/fireblocks-wallets.json`;
+}
+
+export async function getFireblocksWallets(chain: string): Promise<FireblocksWalletData[]> {
+  try {
+    const filePath = getFireblocksWalletPath(chain);
+    const exists = await fse.pathExists(filePath);
+    if (!exists) {
+      return [];
+    }
+
+    const content = await fse.readFile(filePath, 'utf8');
+    const data = JSON.parse(content);
+
+    if (!data.wallets || !Array.isArray(data.wallets)) {
+      logger.warn(`Invalid Fireblocks wallet file format for ${chain}`);
+      return [];
+    }
+
+    return data.wallets;
+  } catch (error) {
+    logger.error(`Failed to read Fireblocks wallets for ${chain}: ${error.message}`);
+    return [];
+  }
+}
+
+export async function getFireblocksWalletAddresses(chain: string): Promise<string[]> {
+  const wallets = await getFireblocksWallets(chain);
+  return wallets.map((w) => w.address);
+}
+
+export async function saveFireblocksWallets(chain: string, wallets: FireblocksWalletData[]): Promise<void> {
+  const filePath = getFireblocksWalletPath(chain);
+  const dirPath = `${walletPath}/${sanitizePathComponent(chain.toLowerCase())}`;
+
+  await mkdirIfDoesNotExist(dirPath);
+  await fse.writeFile(filePath, JSON.stringify({ wallets }, null, 2));
+}
+
+export async function isFireblocksWallet(chain: string, address: string): Promise<boolean> {
+  const fireblocksAddresses = await getFireblocksWalletAddresses(chain);
+  return fireblocksAddresses.some((a) => a.toLowerCase() === address.toLowerCase());
+}
+
+export async function getFireblocksWalletByAddress(
+  chain: string,
+  address: string,
+): Promise<FireblocksWalletData | null> {
+  const wallets = await getFireblocksWallets(chain);
+  return wallets.find((w) => w.address.toLowerCase() === address.toLowerCase()) || null;
 }
 
 /**
@@ -476,6 +543,12 @@ export async function showPrivateKey(
     throw fastify.httpErrors.badRequest('Cannot show private key for hardware wallet');
   }
 
+  // Check if it's a Fireblocks wallet (cannot show private key)
+  const isFireblocks = await isFireblocksWallet(req.chain, validatedAddress);
+  if (isFireblocks) {
+    throw fastify.httpErrors.badRequest('Cannot show private key for Fireblocks wallet');
+  }
+
   // Read and decrypt the private key
   const safeChain = sanitizePathComponent(req.chain.toLowerCase());
   const safeAddress = sanitizePathComponent(validatedAddress);
@@ -545,6 +618,8 @@ export async function sendTransaction(
     throw fastify.httpErrors.badRequest('Send from hardware wallet not supported via API');
   }
 
+  // Fireblocks wallets are supported for send (they sign via API)
+
   if (req.chain.toLowerCase() === 'solana') {
     return await sendSolanaTransaction(fastify, req, validatedFromAddress, validatedToAddress);
   } else {
@@ -553,7 +628,8 @@ export async function sendTransaction(
 }
 
 /**
- * Send a Solana transaction
+ * Send a Solana transaction.
+ * Supports regular wallets (Keypair), hardware wallets, and Fireblocks wallets.
  */
 async function sendSolanaTransaction(
   fastify: FastifyInstance,
@@ -562,15 +638,19 @@ async function sendSolanaTransaction(
   toAddress: string,
 ): Promise<SendTransactionResponse> {
   const solana = await Solana.getInstance(req.network);
-  const wallet = await solana.getWallet(fromAddress);
   const amount = parseFloat(req.amount);
   const toPubkey = new PublicKey(toAddress);
+  const fromPubkey = new PublicKey(fromAddress);
 
   if (isNaN(amount) || amount <= 0) {
     throw fastify.httpErrors.badRequest('Invalid amount');
   }
 
+  // Determine wallet type
+  const useFireblocks = await isFireblocksWallet(req.chain, fromAddress);
+
   const transaction = new Transaction();
+  transaction.feePayer = fromPubkey;
   let tokenSymbol: string;
 
   if (!req.token || req.token.toUpperCase() === 'SOL') {
@@ -578,7 +658,7 @@ async function sendSolanaTransaction(
     const lamports = Math.floor(amount * 1e9);
     transaction.add(
       SystemProgram.transfer({
-        fromPubkey: wallet.publicKey,
+        fromPubkey,
         toPubkey,
         lamports,
       }),
@@ -601,7 +681,7 @@ async function sendSolanaTransaction(
 
     const programId = mintAccountInfo.owner.equals(TOKEN_2022_PROGRAM_ID) ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
 
-    const fromTokenAccount = getAssociatedTokenAddressSync(mintPubkey, wallet.publicKey, false, programId);
+    const fromTokenAccount = getAssociatedTokenAddressSync(mintPubkey, fromPubkey, false, programId);
     const toTokenAccount = getAssociatedTokenAddressSync(mintPubkey, toPubkey, false, programId);
 
     // Check if recipient's ATA exists, create it if not
@@ -610,7 +690,7 @@ async function sendSolanaTransaction(
       logger.info(`Creating ATA for recipient ${toAddress} for token ${tokenInfo.symbol}`);
       transaction.add(
         createAssociatedTokenAccountInstruction(
-          wallet.publicKey, // payer
+          fromPubkey, // payer
           toTokenAccount, // associatedToken
           toPubkey, // owner
           mintPubkey, // mint
@@ -623,21 +703,37 @@ async function sendSolanaTransaction(
     const tokenAmount = Math.floor(amount * Math.pow(10, tokenInfo.decimals));
 
     transaction.add(
-      createTransferInstruction(fromTokenAccount, toTokenAccount, wallet.publicKey, tokenAmount, [], programId),
+      createTransferInstruction(fromTokenAccount, toTokenAccount, fromPubkey, tokenAmount, [], programId),
     );
     tokenSymbol = tokenInfo.symbol;
   }
 
   try {
-    const { signature, fee } = await solana.sendAndConfirmTransaction(transaction, [wallet]);
+    let result: { signature: string; fee: number };
+
+    if (useFireblocks) {
+      // Fireblocks: sign via API, then send raw
+      const signedTx = await solana.signTransactionForAddress(fromAddress, transaction);
+      const { confirmed, signature, txData } = await solana.sendAndConfirmRawTransaction(signedTx);
+
+      if (!confirmed) {
+        throw new Error('Transaction failed to confirm');
+      }
+
+      result = { signature, fee: txData?.meta?.fee ? txData.meta.fee / 1e9 : 0 };
+    } else {
+      // Regular wallet: sign with keypair via sendAndConfirmTransaction
+      const wallet = await solana.getWallet(fromAddress);
+      result = await solana.sendAndConfirmTransaction(transaction, [wallet]);
+    }
 
     return {
-      signature,
+      signature: result.signature,
       status: 1, // CONFIRMED
       amount: req.amount,
       token: tokenSymbol,
       toAddress,
-      fee,
+      fee: result.fee,
     };
   } catch (error: unknown) {
     logger.error(`Solana send failed: ${(error as Error).message}`);
@@ -655,7 +751,7 @@ async function sendEthereumTransaction(
   toAddress: string,
 ): Promise<SendTransactionResponse> {
   const ethereum = await Ethereum.getInstance(req.network);
-  const wallet = await ethereum.getWallet(fromAddress);
+  const signer = await ethereum.getSignerForAddress(fromAddress);
   const amount = parseFloat(req.amount);
 
   if (isNaN(amount) || amount <= 0) {
@@ -670,7 +766,7 @@ async function sendEthereumTransaction(
     const gasOptions = await ethereum.prepareGasOptions();
     const amountWei = utils.parseEther(req.amount);
 
-    txResponse = await wallet.sendTransaction({
+    txResponse = await signer.sendTransaction({
       to: toAddress,
       value: amountWei,
       ...gasOptions,
@@ -683,7 +779,7 @@ async function sendEthereumTransaction(
       throw fastify.httpErrors.badRequest(`Token not found: ${req.token}`);
     }
 
-    const contract = ethereum.getContract(tokenInfo.address, wallet);
+    const contract = ethereum.getContract(tokenInfo.address, signer);
     const tokenAmount = utils.parseUnits(req.amount, tokenInfo.decimals);
 
     const gasOptions = await ethereum.prepareGasOptions();
@@ -692,7 +788,19 @@ async function sendEthereumTransaction(
   }
 
   try {
-    const receipt = await ethereum.handleTransactionExecution(txResponse);
+    const receipt = await ethereum.handleTransactionExecutionForAddress(txResponse, fromAddress);
+
+    if (!receipt) {
+      return {
+        signature: txResponse.hash,
+        status: 0, // Pending
+        amount: req.amount,
+        token: tokenSymbol,
+        toAddress,
+        fee: 0,
+      };
+    }
+
     const fee = receipt.gasUsed
       ? parseFloat(utils.formatEther(receipt.gasUsed.mul(receipt.effectiveGasPrice || BigNumber.from(0))))
       : 0;

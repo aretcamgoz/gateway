@@ -72,6 +72,8 @@ export async function fetchPoolInfo(
       } else if (type === 'amm') {
         if (instance.getAmmPoolInfo) {
           poolInfo = await instance.getAmmPoolInfo(poolAddress);
+        } else if (instance.getPoolInfo) {
+          poolInfo = await instance.getPoolInfo(poolAddress);
         } else {
           throw new Error(`Connector ${connector} does not support AMM pool info`);
         }

@@ -1,7 +1,5 @@
-import { encodeSqrtRatioX96 } from '@uniswap/v3-sdk';
 import { BigNumber, Contract, utils } from 'ethers';
 import { FastifyPluginAsync } from 'fastify';
-import { re } from 'mathjs';
 
 import { Ethereum } from '../../../chains/ethereum/ethereum';
 import { EthereumLedger } from '../../../chains/ethereum/ethereum-ledger';
@@ -99,10 +97,10 @@ export async function executeClmmSwap(
     amountOut: 0,
     amountInMaximum: 0,
     amountOutMinimum: 0,
-    sqrtPriceLimitX96: encodeSqrtRatioX96(
-      quote.trade.executionPrice.numerator,
-      quote.trade.executionPrice.denominator,
-    ).toString(),
+    // Set to 0 = no price limit. SwapRouter02 internally uses MIN_SQRT_RATIO+1 or
+    // MAX_SQRT_RATIO-1 depending on swap direction. Slippage protection is handled
+    // by amountOutMinimum / amountInMaximum instead.
+    sqrtPriceLimitX96: 0,
   };
 
   let receipt;
@@ -183,11 +181,17 @@ export async function executeClmmSwap(
 
       // Wait for confirmation with timeout
       receipt = await ethereum.handleTransactionExecution(txResponse);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${txResponse.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     } else {
       // Regular wallet flow
       let wallet;
       try {
-        wallet = await ethereum.getWallet(walletAddress);
+        wallet = await ethereum.getSignerForAddress(walletAddress);
       } catch (err) {
         logger.error(`Failed to load wallet: ${err.message}`);
         throw httpErrors.internalServerError(`Failed to load wallet: ${err.message}`);
@@ -196,7 +200,7 @@ export async function executeClmmSwap(
       const routerContract = new Contract(routerAddress, ISwapRouter02ABI, wallet);
 
       // Use Ethereum's gas options
-      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT);
+      const txOptions = await ethereum.prepareGasOptions(undefined, CLMM_SWAP_GAS_LIMIT, walletAddress);
 
       let tx;
       if (side === 'SELL') {
@@ -243,8 +247,33 @@ export async function executeClmmSwap(
 
       logger.info(`Transaction sent: ${tx.hash}`);
 
-      // Wait for transaction confirmation
-      receipt = await ethereum.handleTransactionExecution(tx);
+      // Fireblocks wallets: return tx hash immediately without waiting for confirmation.
+      // User can poll /chains/ethereum/poll to check status.
+      if (await ethereum.isFireblocksWallet(walletAddress)) {
+        logger.info(`Fireblocks async swap: returning tx hash ${tx.hash} immediately (pending)`);
+        return {
+          signature: tx.hash,
+          status: 0,
+          data: {
+            tokenIn: quote.inputToken.address,
+            tokenOut: quote.outputToken.address,
+            amountIn: quote.estimatedAmountIn,
+            amountOut: quote.estimatedAmountOut,
+            fee: 0,
+            baseTokenBalanceChange: 0,
+            quoteTokenBalanceChange: 0,
+          },
+        };
+      }
+
+      // Non-Fireblocks: wait for transaction confirmation
+      receipt = await ethereum.handleTransactionExecutionForAddress(tx, walletAddress);
+
+      if (!receipt) {
+        throw httpErrors.gatewayTimeout(
+          `Transaction ${tx.hash} is still pending after timeout. Check status manually.`,
+        );
+      }
     }
 
     // Check if the transaction was successful

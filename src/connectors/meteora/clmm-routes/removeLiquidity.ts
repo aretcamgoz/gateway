@@ -25,7 +25,7 @@ export async function removeLiquidity(
 ): Promise<RemoveLiquidityResponseType> {
   const solana = await Solana.getInstance(network);
   const meteora = await Meteora.getInstance(network);
-  const wallet = await solana.getWallet(walletAddress);
+  const walletPubkey = new PublicKey(walletAddress);
 
   try {
     new PublicKey(positionAddress);
@@ -38,7 +38,7 @@ export async function removeLiquidity(
     throw httpErrors.badRequest(`Invalid wallet address: ${walletAddress}`);
   }
 
-  const positionResult = await meteora.getRawPosition(positionAddress, wallet.publicKey);
+  const positionResult = await meteora.getRawPosition(positionAddress, walletPubkey);
 
   if (!positionResult || !positionResult.position) {
     throw httpErrors.notFound(`Position not found: ${positionAddress}. Please provide a valid position address`);
@@ -60,7 +60,7 @@ export async function removeLiquidity(
 
   const removeLiquidityTx = await dlmmPool.removeLiquidity({
     position: position.publicKey,
-    user: wallet.publicKey,
+    user: walletPubkey,
     fromBinId,
     toBinId,
     bps: bps,
@@ -80,14 +80,14 @@ export async function removeLiquidity(
     }
 
     // Set fee payer for simulation
-    tx.feePayer = wallet.publicKey;
+    tx.feePayer = walletPubkey;
 
     // Simulate before sending
     await solana.simulateWithErrorHandling(tx);
 
     logger.info('Transaction simulated successfully, sending to network...');
 
-    const result = await solana.sendAndConfirmTransaction(tx, [wallet]);
+    const result = await solana.signAndSend(walletAddress, tx);
     totalFee += result.fee;
     lastSignature = result.signature;
   }
@@ -104,7 +104,7 @@ export async function removeLiquidity(
   const confirmed = txData !== null;
 
   if (confirmed && txData) {
-    const { balanceChanges } = await solana.extractBalanceChangesAndFee(signature, wallet.publicKey.toBase58(), [
+    const { balanceChanges } = await solana.extractBalanceChangesAndFee(signature, walletPubkey.toBase58(), [
       dlmmPool.tokenX.publicKey.toBase58(),
       dlmmPool.tokenY.publicKey.toBase58(),
     ]);

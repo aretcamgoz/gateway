@@ -53,7 +53,6 @@ export async function removeLiquidity(
   logger.info(`Removing ${percentageToRemove}% liquidity from position ${positionAddress}`);
   logger.info(`Total liquidity: ${liquidity.toString()}, removing: ${liquidityToRemove.toString()}`);
 
-  const wallet = await solana.getWallet(walletAddress);
   const walletPubkey = new PublicKey(walletAddress);
 
   // Get base and quote tokens
@@ -81,10 +80,15 @@ export async function removeLiquidity(
   );
 
   // Sign and send
-  transaction.sign([wallet]);
-  await solana.simulateWithErrorHandling(transaction);
+  const { signature, fee: _txFee } = await solana.signAndSend(walletAddress, transaction);
 
-  const { confirmed, signature, txData } = await solana.sendAndConfirmRawTransaction(transaction);
+  // Get transaction data for confirmation
+  const txData = await solana.connection.getTransaction(signature, {
+    commitment: 'confirmed',
+    maxSupportedTransactionVersion: 0,
+  });
+
+  const confirmed = txData !== null;
 
   if (confirmed && txData) {
     const totalFee = txData.meta.fee;

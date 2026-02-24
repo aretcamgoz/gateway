@@ -13,7 +13,7 @@ import {
 } from '@orca-so/whirlpools-sdk';
 import { Static } from '@sinclair/typebox';
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
-import { Keypair, PublicKey } from '@solana/web3.js';
+import { Keypair, PublicKey, Transaction } from '@solana/web3.js';
 import BN from 'bn.js';
 import { Decimal } from 'decimal.js';
 import { FastifyPluginAsync } from 'fastify';
@@ -173,7 +173,6 @@ export async function openPosition(
 
   const solana = await Solana.getInstance(network);
   const orca = await Orca.getInstance(network);
-  const wallet = await solana.getWallet(address);
   const client = await orca.getWhirlpoolClientForWallet(address);
   const whirlpoolPubkey = new PublicKey(poolAddress);
 
@@ -441,10 +440,11 @@ export async function openPosition(
   // Build, simulate, and send transaction
   const txPayload = await builder.build();
   await solana.simulateWithErrorHandling(txPayload.transaction);
-  const { signature, fee } = await solana.sendAndConfirmTransaction(txPayload.transaction, [
-    wallet,
-    positionMintKeypair,
-  ]);
+  // Partial-sign with positionMintKeypair (non-wallet signer required by the program)
+  if (txPayload.transaction instanceof Transaction) {
+    txPayload.transaction.partialSign(positionMintKeypair);
+  }
+  const { signature, fee } = await solana.signAndSend(address, txPayload.transaction);
 
   const positionRent = 0.00203928; // Standard position account rent
 

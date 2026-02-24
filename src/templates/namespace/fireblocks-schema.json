@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "apiKey": {
+      "type": "string",
+      "description": "Fireblocks API key from console.fireblocks.io"
+    },
+    "privateKeyPath": {
+      "type": "string",
+      "description": "Path to Fireblocks API private key PEM file"
+    },
+    "apiBaseUrl": {
+      "type": "string",
+      "description": "Fireblocks API base URL (production or sandbox)"
+    },
+    "transactionTimeoutMs": {
+      "type": "number",
+      "description": "Transaction timeout for Fireblocks wallet operations in milliseconds (default: 120000)"
+    }
+  },
+  "additionalProperties": true
+}

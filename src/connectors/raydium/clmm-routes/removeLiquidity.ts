@@ -27,7 +27,7 @@ export async function removeLiquidity(
   const raydium = await Raydium.getInstance(network);
 
   // Prepare wallet and check if it's hardware
-  const { wallet, isHardwareWallet } = await raydium.prepareWallet(walletAddress);
+  const { wallet, isExternalSigner } = await raydium.prepareWallet(walletAddress);
 
   const positionInfo = await raydium.getClmmPosition(positionAddress);
   const [poolInfo, poolKeys] = await raydium.getClmmPoolfromAPI(positionInfo.poolId.toBase58());
@@ -75,7 +75,7 @@ export async function removeLiquidity(
   transaction = (await raydium.signTransaction(
     transaction,
     walletAddress,
-    isHardwareWallet,
+    isExternalSigner,
     wallet,
   )) as VersionedTransaction;
   await solana.simulateWithErrorHandling(transaction);

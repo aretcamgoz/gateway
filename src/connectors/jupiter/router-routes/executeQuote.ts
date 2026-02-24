@@ -2,7 +2,6 @@ import { Wallet } from '@coral-xyz/anchor';
 import { FastifyPluginAsync } from 'fastify';
 
 import { Solana } from '../../../chains/solana/solana';
-import { SolanaLedger } from '../../../chains/solana/solana-ledger';
 import { ExecuteQuoteRequestType, SwapExecuteResponseType, SwapExecuteResponse } from '../../../schemas/router-schema';
 import { httpErrors } from '../../../services/error-handler';
 import { logger } from '../../../services/logger';
@@ -34,25 +33,24 @@ export async function executeQuote(
     throw httpErrors.badRequest('Invalid tokens in quote');
   }
 
-  // Check if this is a hardware wallet
+  // Check wallet type: hardware, Fireblocks, or regular
   const isHardwareWallet = await solana.isHardwareWallet(walletAddress);
+  const isFireblocksWallet = await solana.isFireblocksWallet(walletAddress);
+  const isExternalSigner = isHardwareWallet || isFireblocksWallet;
   let transaction;
 
-  if (isHardwareWallet) {
-    // For hardware wallets, we need to build the transaction with the actual public key
-    // but sign it separately with Ledger
-    logger.info(`Hardware wallet detected for ${walletAddress}. Building transaction for Ledger signing.`);
+  if (isExternalSigner) {
+    // For external signers (hardware/Fireblocks), build tx with the actual public key
+    // but sign it separately via external signer
+    const signerType = isHardwareWallet ? 'hardware (Ledger)' : 'Fireblocks';
+    logger.info(`External signer (${signerType}) detected for ${walletAddress}.`);
+    logger.info(`Executing quote ${quoteId} for ${inputToken.symbol} -> ${outputToken.symbol} with ${signerType}`);
 
-    // Jupiter needs to build the transaction with the actual user's public key
-    // We'll pass the hardware wallet address to Jupiter's buildSwapTransactionForHardwareWallet
-    logger.info(`Executing quote ${quoteId} for ${inputToken.symbol} -> ${outputToken.symbol} with hardware wallet`);
-
-    // Build the swap transaction for hardware wallet
+    // Build the swap transaction for external signer
     transaction = await jupiter.buildSwapTransactionForHardwareWallet(walletAddress, quote, maxLamports, priorityLevel);
 
-    // Now sign with Ledger
-    const ledger = new SolanaLedger();
-    transaction = await ledger.signTransaction(walletAddress, transaction);
+    // Sign via the appropriate external signer
+    transaction = await solana.signTransactionForAddress(walletAddress, transaction);
   } else {
     // Regular wallet flow
     const keypair = await solana.getWallet(walletAddress);
